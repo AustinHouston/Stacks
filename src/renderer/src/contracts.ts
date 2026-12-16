@@ -1,0 +1,108 @@
+// How the page's modules plug into the shell (main.ts) and into each other. Each module is built
+// separately against these interfaces; change them only with every user in mind.
+import { Item, StacksApi } from '../../shared/types'
+import { Store } from './store'
+
+/** What every module gets. */
+export interface AppHost {
+  api: StacksApi
+  store: Store
+  /** Open an item's PDF in the reader (full middle column). */
+  openReader(key: string): void
+  /** Quick Look–style peek at an item's PDF over the current view (spacebar). Toggles. */
+  peek(key: string): void
+  /** Show a short message in the status bar. */
+  status(text: string): void
+}
+
+/** A module mounted into one region of the window. */
+export interface Mountable {
+  mount(el: HTMLElement, host: AppHost): void
+  /** Called when its region becomes visible or hidden (the shelf stops drawing while hidden). */
+  setVisible?(on: boolean): void
+}
+
+// ---------- Table window (src/renderer/src/table/) ----------
+// table/index.ts exports: sidebar, table, inspector, quickAdd: Mountable
+
+// ---------- Reader (src/renderer/src/reader/) ----------
+// reader/index.ts exports: reader: Mountable & { open(key: string): void; close(): void }
+//                          peek: { toggle(key: string, host: AppHost): void; isOpen(): boolean }
+
+// ---------- Shelf view (src/renderer/src/shelf/) ----------
+// shelf/index.ts exports: shelf: Mountable
+
+// ---------- Pixel drawing, shared by the shelf and the raccoon ----------
+
+/** Fill a rectangle in art pixels (whole numbers) with a CSS colour. */
+export type Paint = (x: number, y: number, w: number, h: number, color: string) => void
+
+/** Colours drawn from the current theme, plus fixed pixel-art tones. Built by shelf/palette.ts. */
+export interface PixelPalette {
+  bg: string // the room's wall
+  floor: string
+  wood: string
+  woodTop: string
+  woodDark: string
+  shadow: string
+  ink: string // text on signs and spines
+  paper: string
+  accent: string
+  [extra: string]: string
+}
+
+// ---------- Raccoon librarian (src/renderer/src/raccoon/) ----------
+// raccoon/index.ts exports: createRaccoon(host: RaccoonHost): Raccoon
+
+/** A plank of a shelf, in art pixels. Books stand on y (the plank's top surface). */
+export interface Plank {
+  x0: number
+  x1: number
+  y: number
+}
+
+/** The scene as the raccoon needs to know it: where it can walk, climb, nap and poke about. */
+export interface StageGeometry {
+  width: number // art pixels of the visible scene
+  height: number
+  floorY: number // y of the floor the raccoon walks on
+  planks: Plank[] // every visible shelf plank
+  bookcaseTops: Plank[] // tops of bookcases (napping spots)
+  cart: { x: number; y: number; w: number; h: number } | null // New arrivals cart
+  signs: { x: number; y: number; w: number; h: number; unpushed: boolean }[] // project shelf signs
+  /** The book spines on a plank near x, for pulling one out or dusting it. */
+  bookNear(x: number, y: number): { x: number; y: number; w: number; h: number; item: Item } | null
+}
+
+export interface RaccoonHost {
+  geometry(): StageGeometry
+  palette(): PixelPalette
+  /** Ask the shelf to redraw at its next frame. */
+  requestRedraw(): void
+  /** A rectangle the raccoon must not cover right now (the book under the pointer), or null. */
+  avoid(): { x: number; y: number; w: number; h: number } | null
+}
+
+export type RaccoonEvent =
+  | 'arrivals' // new items arrived on the cart
+  | 'shelved' // the user put a book on a shelf
+  | 'shelf-full' // a shelf filled up
+  | 'new-plank' // a shelf grew a plank
+  | 'duplicate'
+  | 'retracted'
+  | 'agent-proposal'
+  | 'unpushed' // a project shelf has commits to push
+  | 'search-empty'
+
+export interface Raccoon {
+  /** Advance the animation to time `now` (ms). Returns true when it changed and needs drawing. */
+  tick(now: number): boolean
+  /** Draw at its current position. Called after the scene is drawn. */
+  draw(paint: Paint): void
+  react(e: RaccoonEvent): void
+  /** Is the art pixel (x, y) on the raccoon? */
+  hit(x: number, y: number): boolean
+  click(): void
+  /** Night (desk lamp, flashlight) by the local clock; the shelf may dim the room. */
+  readonly night: boolean
+}

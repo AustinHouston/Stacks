@@ -1,0 +1,26 @@
+{
+  "name": "stacks",
+  "productName": "Stacks",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A citation manager and PDF library that lives in plain folders, goes with OpenTex, and works with AI agents.",
+  "main": "./out/main/index.js",
+  "author": "Austin Houston",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "dev:web": "vite --config vite.web.config.ts",
+    "build": "electron-vite build",
+    "start": "electron-vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "electron": "^45.3.0",
+    "electron-vite": "^6.0.0",
+    "pdfjs-dist": "^6.5.438",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8",
+    "vitest": "^5.1.2"
+  }
+}

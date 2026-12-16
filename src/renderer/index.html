@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self' ws: data: blob:"
+    />
+    <title>Stacks</title>
+  </head>
+  <body>
+    <header class="toolbar">
+      <button class="lib-name" id="lib-name" title="Open another library">Stacks</button>
+      <span class="spacer"></span>
+      <div class="search">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5" /><line x1="12.5" y1="12.5" x2="17" y2="17" /></svg>
+        <input id="search" type="search" placeholder="Search title, author, year, tag" aria-label="Search the library" />
+      </div>
+      <div class="seg" role="tablist" aria-label="View">
+        <button role="tab" id="view-btn-table" aria-selected="true" title="Table (⌘1)">Table</button>
+        <button role="tab" id="view-btn-shelves" aria-selected="false" title="Shelves (⌘2)">Shelves</button>
+      </div>
+      <span class="spacer"></span>
+      <div id="quick-add"></div>
+    </header>
+    <main class="columns">
+      <nav id="sidebar" aria-label="Library"></nav>
+      <section id="middle">
+        <div id="view-table" class="view"></div>
+        <div id="view-shelves" class="view" hidden></div>
+        <div id="view-reader" class="view" hidden></div>
+      </section>
+      <aside id="inspector" aria-label="Item details"></aside>
+    </main>
+    <footer class="statusbar"><span id="status"></span><span class="spacer"></span><span id="count"></span></footer>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

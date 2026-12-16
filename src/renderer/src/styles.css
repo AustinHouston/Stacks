@@ -1,0 +1,70 @@
+/* The shell: toolbar, three columns, status bar. Modules bring their own CSS files.
+   Design language follows OpenTex's DESIGN.md ("The Quiet Writing Desk"): system font, quiet
+   panels, hairline borders, no soft-shadow cards, the accent for one action at a time. */
+:root {
+  --sidebar-w: 232px;
+  --inspector-w: 320px;
+  --toolbar-h: 44px;
+  --status-h: 24px;
+  font: 13px/1.4 system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  display: grid;
+  grid-template-rows: var(--toolbar-h) 1fr var(--status-h);
+  background: var(--bg);
+  color: var(--text);
+  overflow: hidden;
+}
+[hidden] { display: none !important; }
+button { font: inherit; color: inherit; }
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  -webkit-app-region: drag;
+}
+.toolbar > * { -webkit-app-region: no-drag; }
+.toolbar .spacer { flex: 1; -webkit-app-region: drag; }
+.lib-name {
+  border: 0; background: none; font-weight: 600; font-size: 14px; padding: 4px 6px; border-radius: 5px; cursor: pointer;
+}
+.lib-name:hover { background: var(--panelAlt); }
+
+.search {
+  display: flex; align-items: center; gap: 6px; width: min(420px, 40vw);
+  background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 0 8px; height: 28px;
+}
+.search:focus-within { border-color: var(--accent); }
+.search svg { width: 14px; height: 14px; fill: none; stroke: var(--muted); stroke-width: 1.6; flex: none; }
+.search input { flex: 1; border: 0; outline: 0; background: none; color: var(--text); font: inherit; min-width: 0; }
+
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.seg button { border: 0; background: var(--bg); padding: 4px 12px; cursor: pointer; color: var(--muted); }
+.seg button + button { border-left: 1px solid var(--border); }
+.seg button[aria-selected='true'] { background: var(--panelAlt); color: var(--text); font-weight: 600; }
+
+.columns {
+  display: grid;
+  grid-template-columns: var(--sidebar-w) 1fr var(--inspector-w);
+  min-height: 0;
+}
+#sidebar { background: var(--panel); border-right: 1px solid var(--border); overflow: auto; min-height: 0; }
+#middle { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+#inspector { background: var(--panel); border-left: 1px solid var(--border); overflow: auto; min-height: 0; }
+.view { position: absolute; inset: 0; overflow: auto; }
+body[data-view='reader'] .columns { grid-template-columns: var(--sidebar-w) 1fr var(--inspector-w); }
+
+.statusbar {
+  display: flex; align-items: center; gap: 8px; padding: 0 12px;
+  font-size: 11px; color: var(--muted); background: var(--panel); border-top: 1px solid var(--border);
+}
+.statusbar .spacer { flex: 1; }
+
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
