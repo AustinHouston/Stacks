@@ -9,6 +9,7 @@ import { rgb, ShelfPalette, spineColor, hex, mix } from './palette'
 import * as P from './props'
 import { Box, DrawState, outline } from './scene'
 import { chains } from './furniture'
+import { upperWall } from './room'
 import { TextItem } from './text'
 
 export interface CrateBox extends Box {
@@ -31,6 +32,9 @@ export interface Triage {
   window: Box
   lamp: Box
   clock: Box
+  pendant: Box | null
+  band: number
+  sconces: Box[]
   rug: Box
   crates: CrateBox[]
   unverified: number
@@ -81,7 +85,16 @@ export function layoutTriage(snap: LibrarySnapshot | null, viewW: number, H: num
   const rug: Box = { x: table.x - 16, y: floorLine + 12, w: table.w + 32, h: 22 }
   const noteR = note.x + note.w
   const clock: Box = { x: Math.round((noteR + window.x - P.DECOR_SIZE.clock.w) / 2), y: window.y + 18, ...P.DECOR_SIZE.clock }
-  return { kind: 'triage', W, H, floorLine, floorY, door, table, surface, books, note, sign, window, lamp, clock, rug, crates, unverified: inbox.filter((i) => i.unverified).length }
+  const ph = Math.min(44, window.y - 4)
+  const pendant: Box | null = ph >= 30 ? { x: x0 + Math.floor((rowW - P.SIZE.pendantLamp.w) / 2), y: 0, w: P.SIZE.pendantLamp.w, h: ph } : null
+  const wallTop = Math.min(sign.y + sign.h <= note.y - 4 ? sign.y : note.y, window.y)
+  const BANDS = P.BAND.crownMoulding - 2 + P.BAND.frieze + P.BAND.pictureRail
+  const band = wallTop >= BANDS + 2 ? BANDS : wallTop >= P.BAND.crownMoulding + 2 ? P.BAND.crownMoulding : 0
+  const sconces: Box[] = [
+    { x: window.x - 8 - P.SIZE.wallSconce.w, y: window.y + 14, ...P.SIZE.wallSconce },
+    { x: window.x + window.w + 8, y: window.y + 14, ...P.SIZE.wallSconce }
+  ]
+  return { kind: 'triage', W, H, floorLine, floorY, door, table, surface, books, note, sign, window, lamp, clock, pendant, band, sconces, rug, crates, unverified: inbox.filter((i) => i.unverified).length }
 }
 
 export function drawTriage(bm: Bitmap, t: Triage, C: ShelfPalette, s: DrawState): TextItem[] {
@@ -90,17 +103,23 @@ export function drawTriage(bm: Bitmap, t: Triage, C: ShelfPalette, s: DrawState)
   P.roomWall(paint, C, { x: 0, y: 0, w: t.W, h: t.floorLine }, s.night)
   P.roomFloor(paint, C, { x: 0, y: t.floorLine, w: t.W, h: t.H - t.floorLine })
   P.roomRug(paint, C, t.rug)
+  upperWall(paint, C, t.W, s.night, t.band)
   P.windowProp(paint, C, t.window, s.night)
   P.decor(paint, C, t.clock, 'clock', s.night)
+  for (const b of t.sconces) P.wallSconce(paint, C, b, s.night)
+  if (t.pendant) P.pendantLamp(paint, C, t.pendant, s.night)
   P.door(paint, C, t.door, s.hover === 'door')
   if (s.hover === 'door') outline(paint, t.door, C.accent)
   const texts: TextItem[] = []
 
-  // The room's sign, hanging from the ceiling.
-  chains(paint, t.sign.x + 6, t.sign.x + t.sign.w - 7, 0, t.sign.y, C)
-  P.hangingSign(paint, C, t.sign)
-  const face = P.hangingSignFace(t.sign)
-  texts.push({ text: 'New arrivals', x: face.x, y: face.y, w: face.w, h: face.h, size: 15, weight: 650, color: C.ink })
+  // The room's sign, hanging from the ceiling, if there's room above the chalkboard (the breadcrumb names
+  // the room in any case).
+  if (t.sign.y + t.sign.h <= t.note.y - 4) {
+    chains(paint, t.sign.x + 6, t.sign.x + t.sign.w - 7, t.band, t.sign.y, C)
+    P.hangingSign(paint, C, t.sign)
+    const face = P.hangingSignFace(t.sign)
+    texts.push({ text: 'New arrivals', x: face.x, y: face.y, w: face.w, h: face.h, size: 15, weight: 650, color: C.ink })
+  }
 
   // The chalkboard: an oak frame, slate, a chalk ledge with a stub of chalk, the words in chalk.
   const n = t.note
@@ -162,7 +181,7 @@ export function drawTriage(bm: Bitmap, t: Triage, C: ShelfPalette, s: DrawState)
   }
   P.lamp(paint, C, t.lamp, s.night)
 
-  gradient(bm, 0, t.W, 0, 70, BLACK, s.night ? 0.5 : 0.3, 5)
+  gradient(bm, 0, t.W, 0, 56, BLACK, s.night ? 0.35 : 0.18, 4)
   if (s.night) bm.blend(0, 0, t.W, t.H, NIGHT, 0.3)
   const warm = rgb(C.warm)
   const lx = t.lamp.x + t.lamp.w / 2

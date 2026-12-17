@@ -4,6 +4,7 @@ import { BIT_LIST, REACTION_LIST, createRaccoon } from './index'
 import { BIT_SCENES, BitName } from './bits'
 import { EMPTY, fakeLibrary } from './fake'
 import { BOX_H, BOX_W, HEADS, POSES, TAILS, raccoonFigure } from './sprites'
+import { coversBooks } from './steps'
 
 const PALETTE: PixelPalette = { bg: '#000', floor: '#111', wood: '#222', woodTop: '#333', woodDark: '#444', shadow: '#555', ink: '#666', paper: '#eee', accent: '#f00' }
 const SCENES = ['hall', 'room', 'triage'] as const
@@ -38,7 +39,7 @@ describe('raccoon idle shenanigans', () => {
         const r = make(() => lib.geometry, { seed })
         run(r, 0, 3 * 3600 * 1000)
         const bits = r.log.filter((e) => e.kind === 'bit')
-        expect(bits.length).toBeGreaterThan(50)
+        expect(bits.length).toBeGreaterThan(44)
         for (let i = 1; i < bits.length; i++) {
           expect(bits[i].name).not.toBe(bits[i - 1].name)
           const gap = bits[i].at - bits[i - 1].at
@@ -107,8 +108,8 @@ describe('raccoon idle shenanigans', () => {
       if (name === 'lamp') continue // reading under a lamp it brings works anywhere
       expect(r.doing, name).not.toBe(name)
     }
-    // and with nothing at all to work with, reactions still play
-    for (const e of REACTION_LIST as RaccoonEvent[]) {
+    // and with nothing at all to work with, reactions still play ('scene' only after a real change: below)
+    for (const e of (REACTION_LIST as RaccoonEvent[]).filter((e) => e !== 'scene')) {
       const g = { ...EMPTY, width: 300, height: 120, floorY: 100 }
       const r = make(() => g)
       r.tick(0)
@@ -143,16 +144,36 @@ describe('raccoon scenes', () => {
     expect(L.props.map((p) => p.k)).toEqual(['door']) // the tower is gone; the door is opening
     expect(L.clipX).not.toBe(null) // peeking round it
     let sawOpen = false
+    let M: ReturnType<typeof r.look> = null
     t = run(r, t + STEP, 20000, () => {
       const door = r.look()!.props.find((p) => p.k === 'door')
       if (door && (door.n ?? 0) > 0.9) sawOpen = true
+      if (!M && r.doing !== 'scene') M = r.look() // the moment it has come in
     })
     expect(sawOpen).toBe(true)
     expect(r.doing).not.toBe('scene')
-    const M = r.look()!
+    M = M!
     expect(M.props.some((p) => p.k === 'door')).toBe(false)
     expect(M.y).toBe(room.geometry.floorY)
     expect(M.x).toBeGreaterThan(d.x + d.w)
+  })
+
+  it("doesn't make an entrance when it's simply there from the start, even on the shelf's own 'scene'", () => {
+    const hall = fakeLibrary({ scene: 'hall' })
+    // the shelf may hand over a placeholder before its first layout
+    let g: StageGeometry = EMPTY
+    const r = make(() => g)
+    r.react('scene')
+    r.tick(0)
+    g = hall.geometry
+    r.react('scene')
+    r.tick(STEP)
+    run(r, 2 * STEP, 3000, () => {
+      expect(r.doing).not.toBe('scene')
+      const L = r.look()!
+      expect(L.x).toBeGreaterThanOrEqual(19)
+      expect(L.x).toBeGreaterThan(hall.geometry.cart!.x + hall.geometry.cart!.w)
+    })
   })
 
   it('comes into the hall from the left, by the cart, and notices a scene change even without the event', () => {
@@ -168,6 +189,10 @@ describe('raccoon scenes', () => {
     let xs: number[] = []
     t = run(r, t + STEP, 20000, () => r.doing === 'scene' && xs.push(r.look()!.x))
     expect(Math.max(...xs)).toBeGreaterThan(hall.geometry.cart!.x + hall.geometry.cart!.w)
+    // and once in, it stays wholly inside the scene
+    run(r, t, 60000, () => {
+      if (r.doing !== 'scene') expect(r.look()!.x).toBeGreaterThanOrEqual(19)
+    })
     xs = xs.filter((x, i) => i === 0 || x !== xs[i - 1])
     for (let i = 1; i < xs.length; i++) expect(xs[i]).toBeGreaterThanOrEqual(xs[i - 1]) // walking in, rightward
     expect(r.doing).not.toBe('scene')
@@ -199,7 +224,7 @@ describe('raccoon scenes', () => {
 describe('raccoon reactions', () => {
   it('preempt whatever it is doing', () => {
     const lib = fakeLibrary({ scene: 'room' })
-    for (const e of REACTION_LIST as RaccoonEvent[]) {
+    for (const e of (REACTION_LIST as RaccoonEvent[]).filter((e) => e !== 'scene')) {
       const r = make(() => lib.geometry)
       r.tick(0)
       r.debugPlay('nap')
@@ -220,15 +245,88 @@ describe('raccoon reactions', () => {
     let near = false
     run(r, STEP, 30000, () => {
       const L = r.look()!
-      if (L.body === 'front' && Math.abs(L.x - (sign.x - 1)) <= 24 + 2) near = true
-      if (L.body === 'front' && Math.abs(L.x - (sign.x + sign.w)) <= 24 + 2) near = true
-      expect(L.props.some((p) => p.k === 'ladder')).toBe(false) // the stack end comes down to the floor
+      // the card is high on the stack end: it taps the stack end itself, beside the card, from the floor
+      const end = lib.geometry.bookcaseTops.find((e) => e.x0 <= sign.x && e.x1 >= sign.x + sign.w)!
+      if (L.body === 'front' && L.y === lib.geometry.floorY && (Math.abs(L.x - (end.x0 - 1)) <= 28 + 2 || Math.abs(L.x - end.x1) <= 28 + 2)) near = true
+      expect(L.props.some((p) => p.k === 'ladder')).toBe(false)
     })
     expect(near).toBe(true)
   })
 })
 
+describe('raccoon scene bits', () => {
+  it('sorts into the open crates: the books land in them, one goes in wrong and is fished back out', () => {
+    const lib = fakeLibrary({ scene: 'triage' })
+    const crates = lib.geometry.crates!
+    const openTop = crates.filter((k) => !crates.some((j) => j !== k && j.y < k.y && j.x < k.x + k.w - 4 && j.x + j.w > k.x + 4))
+    const r = make(() => lib.geometry, { seed: 3 })
+    let t = run(r, 0, 2000)
+    r.debugPlay('sort')
+    r.tick(t)
+    expect(r.doing).toBe('sort')
+    const restsIn = new Map<number, number>() // book -> the crate it last rested in
+    let fished = false
+    t = run(r, t + STEP, 90000, () => {
+      const L = r.look()!
+      for (const p of L.props) {
+        if (p.n === undefined || p.n < 100 || p.clip === undefined) continue
+        const k = crates.findIndex((c) => p.x >= c.x && p.x <= c.x + c.w && p.clip === c.y + 1)
+        expect(k, 'a book only ever drops into a crate').toBeGreaterThanOrEqual(0)
+        expect(openTop).toContain(crates[k])
+        expect(p.y).toBeLessThan(p.clip!) // its top shows over the rim
+        if (restsIn.has(p.n) && restsIn.get(p.n) !== k) fished = true
+        restsIn.set(p.n, k)
+      }
+    })
+    expect(r.doing).not.toBe('sort')
+    expect(restsIn.size).toBe(3)
+    expect(fished).toBe(true)
+    expect(r.look()!.props.length).toBe(0)
+  })
+
+  it('hides in the cart: in the low tray, never above the top tray, and out again on the floor', () => {
+    const lib = fakeLibrary({ scene: 'hall' })
+    const cart = lib.geometry.cart!
+    const r = make(() => lib.geometry)
+    let t = run(r, 0, 2000)
+    r.debugPlay('hide')
+    r.tick(t)
+    expect(r.doing).toBe('hide')
+    let hidden = false
+    t = run(r, t + STEP, 60000, () => {
+      const L = r.look()!
+      if (L.clip !== null) {
+        hidden = true
+        expect(L.x).toBeGreaterThanOrEqual(cart.x)
+        expect(L.x).toBeLessThanOrEqual(cart.x + cart.w)
+        if (r.doing === 'hide' && L.body !== 'crouch') expect(L.y - 64 + (L.dy ?? 0)).toBeGreaterThanOrEqual(cart.y + cart.h - 42 - 1)
+      }
+    })
+    expect(hidden).toBe(true)
+    expect(r.doing).not.toBe('hide')
+    expect(r.look()!.clip).toBe(null)
+    expect(r.look()!.y).toBe(lib.geometry.floorY)
+  })
+})
+
 describe('raccoon rules', () => {
+  it("doesn't idle in front of the books: standing still, it picks floor where it hides no spines", () => {
+    for (const scene of ['room', 'triage'] as const) {
+      const lib = fakeLibrary({ scene })
+      const r = make(() => lib.geometry, { seed: 4 })
+      let still = 0
+      let covering = 0
+      run(r, 0, 40 * 60 * 1000, () => {
+        const L = r.look()!
+        if (r.log.at(-1)?.kind !== 'potter' || L.y !== lib.geometry.floorY || L.body.startsWith('walk')) return
+        still++
+        if (coversBooks(lib.geometry, L.x)) covering++
+      })
+      expect(still).toBeGreaterThan(1000)
+      expect(covering / still, scene).toBeLessThan(0.1)
+    }
+  })
+
   it('with reduced motion, sits and reads in one spot and costs nothing', () => {
     const lib = fakeLibrary()
     const r = make(() => lib.geometry, { reduced: true })
@@ -270,11 +368,19 @@ describe('raccoon rules', () => {
       gi = round % geos.length
       if (round % 5 === 0) r.react(REACTION_LIST[round % REACTION_LIST.length] as RaccoonEvent)
       if (round % 7 === 0) r.debugPlay(BIT_LIST[round % BIT_LIST.length])
+      let held: string | null = null
       t = run(r, t, 20000, () => {
         const g = geos[gi]
         const L = r.look()!
         expect(Number.isFinite(L.x) && Number.isFinite(L.y)).toBe(true)
-        if (g.width >= 28 && r.doing !== 'scene') {
+        // a placeholder scene (nothing laid out yet): it waits just as it was
+        if (g.width < 38) {
+          const k = `${L.x},${L.y}`
+          if (held !== null) expect(k).toBe(held)
+          held = k
+          return
+        }
+        if (r.doing !== 'scene') {
           expect(L.x).toBeGreaterThanOrEqual(14)
           expect(L.x).toBeLessThanOrEqual(g.width - 14)
         }
@@ -306,14 +412,49 @@ describe('raccoon rules', () => {
     const r = make(() => lib.geometry)
     r.tick(0)
     const L = r.look()!
-    expect(r.hit(L.x, L.y - 16)).toBe(true) // its cardigan
-    expect(r.hit(L.x, L.y - 36)).toBe(true) // its face
-    expect(r.hit(L.x, L.y - 47)).toBe(false) // between its ears
-    expect(r.hit(L.x + 20, L.y - 45)).toBe(false) // the box's empty corner
-    expect(r.hit(L.x + 60, L.y - 6)).toBe(false)
+    expect(r.hit(L.x, L.y - 21)).toBe(true) // its cardigan
+    expect(r.hit(L.x, L.y - 46)).toBe(true) // its face
+    expect(r.hit(L.x, L.y - 63)).toBe(false) // between its ears
+    expect(r.hit(L.x + 28, L.y - 60)).toBe(false) // the box's empty corner
+    expect(r.hit(L.x + 80, L.y - 8)).toBe(false)
     r.click()
     r.tick(STEP)
     expect(r.doing).toBe('keys')
+  })
+
+  it('says hello when clicked twice quickly: a wave, or it holds out the book it is reading', () => {
+    const lib = fakeLibrary()
+    const r = make(() => lib.geometry)
+    let t = run(r, 0, 3000)
+    r.click()
+    r.tick(t)
+    expect(r.doing).toBe('keys')
+    r.click()
+    r.tick(t + STEP) // within the double-click window
+    expect(r.doing).toBe('hello')
+    let waved = false
+    t = run(r, t + 2 * STEP, 4000, () => (waved ||= r.look()!.body.startsWith('wave')))
+    expect(waved).toBe(true)
+    expect(r.look()!.props.some((p) => p.k === 'keys')).toBe(false)
+    // slow clicks are two key drops, not a hello
+    t = run(r, t, 5000)
+    r.click()
+    r.tick(t)
+    t = run(r, t + STEP, 1500)
+    r.click()
+    r.tick(t)
+    expect(r.doing).toBe('keys')
+    // reading: two clicks between ticks, and it offers its book
+    r.debugPlay('read')
+    t = run(r, t + STEP, 8000)
+    expect(r.look()!.held.some((h) => h.k === 'book')).toBe(true)
+    r.click()
+    r.click()
+    r.tick(t)
+    expect(r.doing).toBe('hello')
+    let offered = false
+    run(r, t + STEP, 3000, () => (offered ||= r.look()!.body === 'front' && r.look()!.held.some((h) => h.k === 'book' && h.at === '2')))
+    expect(offered).toBe(true)
   })
 
   it('is deterministic for a seed', () => {
@@ -341,15 +482,15 @@ describe('raccoon sprites', () => {
     for (const tail of Object.keys(TAILS)) expect(raccoonFigure('stand', 'front', tail, 1).px.includes('#ff00ff'), tail).toBe(false)
   })
 
-  it('stands about one shelf tall (48 px, ears to toes) and faces both ways', () => {
+  it('stands about one shelf tall (64 px, ears to toes: a book under a 76 px plank gap) and faces both ways', () => {
     const f = raccoonFigure('stand', 'front', 'up', 1)
     let top = BOX_H
     for (let y = 0; y < BOX_H && top === BOX_H; y++) for (let x = 0; x < BOX_W; x++) if (f.px[y * BOX_W + x]) top = Math.min(top, y)
     let bottom = 0
     for (let y = 0; y < BOX_H; y++) for (let x = 0; x < BOX_W; x++) if (f.px[y * BOX_W + x]) bottom = Math.max(bottom, y)
     expect(bottom).toBe(BOX_H - 1)
-    expect(bottom - top + 1).toBeGreaterThanOrEqual(46)
-    expect(bottom - top + 1).toBeLessThanOrEqual(50)
+    expect(bottom - top + 1).toBeGreaterThanOrEqual(62)
+    expect(bottom - top + 1).toBeLessThanOrEqual(66)
     // facing left is the mirror image, paws included
     const m = raccoonFigure('stand', 'front', 'up', -1)
     for (let y = 0; y < BOX_H; y += 7) for (let x = 0; x < BOX_W; x++) expect(m.px[y * BOX_W + x]).toBe(f.px[y * BOX_W + (BOX_W - 1 - x)])

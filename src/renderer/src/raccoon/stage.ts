@@ -15,7 +15,7 @@ import { shade } from './draw'
 const q = new URLSearchParams(location.search)
 let S = Number(q.get('scale') ?? 1)
 const W = Number(q.get('w') ?? 720)
-const H = Number(q.get('h') ?? 360)
+const H = Number(q.get('h') ?? 350)
 let lib: FakeLibrary = fakeLibrary({ scene: (q.get('scene') as StageGeometry['scene']) ?? 'room', width: W, height: H })
 let G = lib.geometry
 let crop: number[] | null = q.get('crop') && q.get('crop') !== 'auto' ? q.get('crop')!.split(',').map(Number) : null

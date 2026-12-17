@@ -5,7 +5,7 @@ import { Item } from '../../../shared/types'
 import { Paint } from '../contracts'
 import { spineName, spineYear } from './order'
 import { hex, inkOn, mix, palette, rgb, ShelfPalette, spineColor, spineTones } from './palette'
-import { TextItem } from './text'
+import { artWidth, TextItem } from './text'
 
 export interface BookBox {
   x: number
@@ -19,6 +19,13 @@ export interface BookBox {
 export function bookHeight(item: Item): number {
   const h: Record<Item['type'], number> = { misc: 54, article: 56, inproceedings: 58, preprint: 58, incollection: 60, report: 60, book: 64, thesis: 66 }
   return h[item.type] ?? 56
+}
+
+/** How tall a book stands on a shelf: its type's height, taller (up to the shelf's room) when its name needs it. */
+export function spineHeight(item: Item): number {
+  const extra = (item.starred ? 2 : 0) + (item.retracted ? 7 : 0)
+  const need = artWidth(spineName(item), 12, 600) + LABEL_H + 10 + extra
+  return Math.max(bookHeight(item), Math.min(66, need))
 }
 
 /** Spine thickness from the page count, wide enough for the lettering. */
@@ -82,9 +89,9 @@ export function drawSpine(paint: Paint, b: BookBox, C: ShelfPalette, lift = 0): 
     }
     // The year label: a cream library sticker at the foot.
     const ly = y + h - LABEL_H - 3
-    paint(x + 2, ly, w - 4, LABEL_H, C.tag)
-    paint(x + 2, ly + LABEL_H - 1, w - 4, 1, C.paperDark)
-    paint(x + 2, ly, w - 4, 1, '#fffaf0')
+    paint(x + 1, ly, w - 2, LABEL_H, C.tag)
+    paint(x + 1, ly + LABEL_H - 1, w - 2, 1, C.paperDark)
+    paint(x + 1, ly, w - 2, 1, '#fffaf0')
   }
   if (it.retracted) {
     // A red band below the head: withdrawn.
@@ -121,13 +128,14 @@ export function spineTexts(b: BookBox, C: ShelfPalette, lift = 0, alpha = 1): Te
   const out: TextItem[] = []
   if (hollow) {
     const ink = inkOn(rgb(hollowFill(it, C)))
-    out.push({ text: spineName(it), x: b.x + 1, y: top, w: b.w - 2, h: y + b.h - 4 - top - 12, size: 13, weight: 600, color: ink, rot: true, alpha: alpha * 0.85 })
+    out.push({ text: spineName(it), x: b.x + 1, y: top, w: b.w - 2, h: y + b.h - 4 - top - 12, size: 13, shrink: 11, weight: 600, color: ink, rot: true, alpha: alpha * 0.85 })
     out.push({ text: spineYear(it), x: b.x + 1, y: y + b.h - 14, w: b.w - 2, h: 11, size: 11, min: 9, weight: 600, color: ink, tabular: true, alpha: alpha * 0.85 })
     return out
   }
   const ly = y + b.h - LABEL_H - 3
-  out.push({ text: spineName(it), x: b.x + 2, y: top, w: b.w - 4, h: ly - 1 - top, size: 13, weight: 600, color: inkOn(rgb(t.cloth)), rot: true, alpha })
-  out.push({ text: spineYear(it), x: b.x + 2, y: ly, w: b.w - 4, h: LABEL_H - 1, size: 11, min: 9, weight: 600, color: '#2a1f14', tabular: true, alpha })
+  out.push({ text: spineName(it), x: b.x + 2, y: top, w: b.w - 4, h: ly - 1 - top, size: 13, shrink: 11, weight: 600, color: inkOn(rgb(t.cloth)), rot: true, alpha })
+  // The year is never cut: on a thin spine at a small scale it shrinks to fit instead.
+  out.push({ text: spineYear(it), x: b.x + 1, y: ly, w: b.w - 2, h: LABEL_H - 1, size: 11, min: 9, shrink: 5, weight: 600, color: '#2a1f14', tabular: true, alpha })
   return out
 }
 

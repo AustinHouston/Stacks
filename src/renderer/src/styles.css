@@ -82,6 +82,8 @@ body[data-view='reader'] #inspector { display: none; }
   font-size: 11px; color: var(--muted); background: var(--panel); border-top: 1px solid var(--border);
 }
 .statusbar .spacer { flex: 1; }
+#theme-pick { margin-left: 12px; border: 0; background: transparent; color: var(--muted); font: inherit; cursor: pointer; padding: 0 2px; }
+#theme-pick:hover { color: var(--text); }
 
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 

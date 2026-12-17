@@ -17,7 +17,8 @@ export const PANEL_W = 66
 const GAP = 42
 const GROUP_GAP = 30
 const ROWS = 5 // shelves down a stack's side
-const DEPTH_PER_BOOK = 7
+const DEPTH = 120 // every stack runs the same way back
+const SLOT = 4 // depth one book takes on a stack's side, so a row holds DEPTH / SLOT books
 const F = 64 // perspective: a stack's far end at depth z looks F/(F+z) as big
 
 export interface StackBox extends Box {
@@ -114,7 +115,7 @@ export function layoutHall(snap: LibrarySnapshot | null, viewW: number, H: numbe
     for (const spec of g.stacks) {
       const gx0 = x
       x += stacks.length === first ? gapW : GAP
-      const depth = 34 + Math.ceil(spec.count / ROWS) * DEPTH_PER_BOOK
+      const depth = DEPTH
       maxDepth = Math.max(maxDepth, depth)
       const look = seed(String(spec.id ?? spec.name))
       const s: StackBox = { x, y: top, w: PANEL_W, h: panelH, spec, index: stacks.length, depth, look, card: { x: x + 6, y: top + 13, w: PANEL_W - 12, h: 44 } }
@@ -140,17 +141,17 @@ export function layoutHall(snap: LibrarySnapshot | null, viewW: number, H: numbe
 
 /** The side of a stack seen down the aisle beside it, receding toward the aisle's vanishing point. */
 function sideFace(bm: Bitmap, h: Hall, s: StackBox, edge: number, vp: number, C: ShelfPalette, dim: boolean): void {
-  const deep = rgb(C.aisleDeep)
+  const deep = mix(rgb(C.woodDark), BLACK, 0.45)
   const sFar = F / (F + s.depth)
   const dir = edge < vp ? 1 : -1
-  const rowH = (h.floorLine - h.top - 8) / ROWS
-  const perRow = Math.max(1, Math.ceil(s.spec.count / ROWS))
+  const rowH = (h.floorLine - s.y - 8) / ROWS
+  // Books fill the side from the front: book k stands in row k % ROWS, k / ROWS slots back.
   const wood = rgb(C.woodDark)
   const plankC = rgb(C.wood)
   const back = rgb(C.back)
   const cache = new Map<number, RGB>()
   const bookColor = (k: number, j: number): RGB | null => {
-    const it: Item | undefined = s.spec.items[k * perRow + j]
+    const it: Item | undefined = s.spec.items[j * ROWS + k]
     if (!it) return null
     const key = k * 10000 + j
     let c = cache.get(key)
@@ -164,15 +165,15 @@ function sideFace(bm: Bitmap, h: Hall, s: StackBox, edge: number, vp: number, C:
     const sc = (x + 0.5 - vp) / (edge - vp)
     if (sc < sFar || sc > 1.0001 || x < 0 || x >= bm.w) break
     const z = F * (1 / sc - 1)
-    const fog = Math.min(0.85, 0.18 + (0.7 * z) / h.zBack) + (dim ? 0.1 : 0)
-    const yt = Math.round(h.eye + (h.top + 6 - h.eye) * sc)
+    const fog = Math.min(0.6, 0.08 + (0.45 * z) / s.depth) + (dim ? 0.15 : 0)
+    const yt = Math.round(h.eye + (s.y + 6 - h.eye) * sc)
     const yb = Math.round(h.eye + (h.floorLine - h.eye) * sc)
-    const j = Math.floor(z / DEPTH_PER_BOOK)
+    const j = Math.floor(z / SLOT)
     const seam = prevJ >= 0 && prevJ !== j
     prevJ = j
     for (let y = yt; y < yb; y++) {
       const y0 = h.eye + (y + 0.5 - h.eye) / sc
-      const rel = y0 - h.top - 6
+      const rel = y0 - s.y - 6
       let c: RGB
       if (rel < 3) c = wood
       else if (y0 > h.floorLine - 8) c = wood // plinth
@@ -182,7 +183,7 @@ function sideFace(bm: Bitmap, h: Hall, s: StackBox, edge: number, vp: number, C:
         if (f > 0.9) c = plankC
         else if (f < 0.2) c = back
         else {
-          const bc = countBased ? (j < perRow ? spineColor({ key: `${s.spec.name}${k}-${j}` } as Item) : null) : bookColor(k, j)
+          const bc = countBased ? (j * ROWS + k < s.spec.count ? spineColor({ key: `${s.spec.name}${k}-${j}` } as Item) : null) : bookColor(k, j)
           c = bc ? (seam ? mix(bc, BLACK, 0.35) : bc) : back
         }
       }
@@ -192,48 +193,39 @@ function sideFace(bm: Bitmap, h: Hall, s: StackBox, edge: number, vp: number, C:
   }
   // The far end of the stack.
   const xf = Math.round(vp + (edge - vp) * sFar) - (dir < 0 ? 1 : 0)
-  const yt = Math.round(h.eye + (h.top - h.eye) * sFar)
+  const yt = Math.round(h.eye + (s.y - h.eye) * sFar)
   const yb = Math.round(h.eye + (h.floorLine - h.eye) * sFar)
   bm.blend(xf, yt, 1, yb - yt, mix(rgb(C.wood), deep, 0.5), 1)
 }
 
+/** The stack side you can see down one aisle, seen in one-point perspective from the middle of the hall: left
+ *  of the middle you see the left-hand stack's side running back toward the right, and the mirror image right
+ *  of it. The side stands in the room like the rest of the stack: the hall's wall and floor show around it. */
 function aisle(bm: Bitmap, h: Hall, g: Gap, C: ShelfPalette, s: DrawState): void {
-  const vp = (g.x0 + g.x1) / 2
-  const half = (g.x1 - g.x0) / 2
-  const sBack = F / (F + h.zBack)
-  const back = rgb(C.back)
-  const deep = rgb(C.aisleDeep)
-  const dim = (st: StackBox | null): boolean => !!st && s.searching && !(s.hits.get(String(st.spec.id)) ?? 0)
   // Beside the first and last stack there's no aisle: just the wall.
   if (!g.left || !g.right) return
-  // The aisle's air: the inside of the stacks, darker toward the back.
-  for (let x = g.x0; x < g.x1; x++) {
-    const t = 1 - Math.abs(x + 0.5 - vp) / half
-    bm.blend(x, h.top, 1, h.floorLine - h.top, mix(back, deep, 0.35 + 0.55 * t), 1)
+  const left = (g.x0 + g.x1) / 2 < h.W / 2
+  const vp = left ? g.x1 - 2 : g.x0 + 2
+  const st = left ? g.left : g.right
+  const edge = left ? g.x0 : g.x1
+  const dim = s.searching && !(s.hits.get(String(st.spec.id)) ?? 0)
+  // The aisle's floor runs back along the foot of the side, in its shadow; then the side itself.
+  const floor = mix(rgb(C.floor), BLACK, 0.22)
+  const sFar = F / (F + st.depth)
+  const dir = edge < vp ? 1 : -1
+  for (let i = 0; ; i++) {
+    const x = edge + dir * i + (dir < 0 ? -1 : 0)
+    const sc = (x + 0.5 - vp) / (edge - vp)
+    if (sc < sFar - 0.02 || sc > 1.0001 || x < 0 || x >= bm.w) break
+    const yb = Math.round(h.eye + (h.floorLine - h.eye) * Math.max(sc, sFar))
+    if (sc >= sFar) bm.blend(x, yb, 1, h.floorLine - yb, floor, 1)
   }
-  const ft = Math.round(h.eye + (h.top - h.eye) * sBack)
-  const fb = Math.round(h.eye + (h.floorLine - h.eye) * sBack)
-  // Floor running back between the stacks, narrowing.
-  const floor = rgb(C.floor)
-  for (let y = fb; y < h.floorLine; y++) {
-    const sc = (y + 0.5 - h.eye) / (h.floorLine - h.eye)
-    const t = Math.min(0.9, 0.25 + 0.75 * (1 - sc))
-    const w = Math.max(1, Math.round(half * sc))
-    bm.blend(Math.round(vp - w), y, w * 2, 1, mix(floor, deep, t), 1)
-  }
-  // The far wall, with a window letting in a little light.
-  const hw = Math.max(2, Math.round(half * sBack))
-  const wall = mix(rgb(C.bg), deep, 0.62)
-  bm.blend(Math.round(vp - hw), ft, hw * 2, fb - ft, wall, 1)
-  const ww = Math.max(2, Math.round(hw * 0.7))
-  const wy = ft + Math.round((fb - ft) * 0.18)
-  const wh = Math.max(3, Math.round((fb - ft) * 0.42))
-  const glow: RGB = s.night ? [58, 70, 120] : [236, 226, 196]
-  bm.blend(Math.round(vp - ww / 2), wy, ww, wh, mix(glow, deep, 0.3), 1)
-  pool(bm, vp, wy + wh / 2, hw * 3, wh * 1.2, glow, 0.12, 3)
-  if (g.left) sideFace(bm, h, g.left, g.x0, vp, C, dim(g.left))
-  if (g.right) sideFace(bm, h, g.right, g.x1, vp, C, dim(g.right))
+  sideFace(bm, h, st, edge, vp, C, dim)
 }
+
+/** Enamel colours for each collection's band, finial and medallion: deep, library-like, distinct. */
+const ENAMEL = ['#8e2f2b', '#2f5e45', '#2c4a7a', '#a8772a', '#2d6b6e', '#6a3a63', '#4a5560', '#7a4a2a']
+export const enamelOf = (look: number): string => ENAMEL[(look >>> 11) % ENAMEL.length]
 
 /** Wood tones a shade apart, so neighbouring stacks don't look stamped from one mould. */
 function woodFor(C: ShelfPalette, look: number): { wood: string; top: string; dark: string } {
@@ -313,13 +305,27 @@ function endPanel(bm: Bitmap, st: StackBox, C: ShelfPalette, s: DrawState): Text
     }
     paint(cx - 1, y - 8, 3, 2, C.brass)
   }
+  // The collection's enamel: a band under the crown and a finial on top.
+  const en = enamelOf(st.look)
+  const enLight = hex(mix(rgb(en), [255, 255, 255], 0.25))
+  paint(x + 2, y + 6, w - 4, 1, C.brassDark)
+  paint(x + 2, y + 7, w - 4, 4, en)
+  paint(x + 2, y + 7, w - 4, 1, enLight)
+  paint(x + 2, y + 11, w - 4, 1, C.brass)
+  const fx = x + Math.floor(w / 2)
+  const fy = crownKind === 2 ? y - 8 : crownKind === 1 ? y - 3 : y
+  paint(fx - 1, fy - 2, 3, 2, C.brassDark)
+  paint(fx - 2, fy - 7, 5, 5, en)
+  paint(fx - 1, fy - 8, 3, 1, en)
+  paint(fx - 1, fy - 6, 1, 2, enLight)
+  paint(fx, fy - 10, 1, 2, C.brass)
   // Shade toward the floor, a highlight where the lamp catches the top.
   gradient(bm, x, w, y + h - 9, Math.round(h * 0.45), BLACK, dimmed ? 0.1 : 0.22, 4, false)
   // The brass card holder.
   const lit = s.target === `s${st.index}` || s.hover === `s${st.index}`
   const card = brassCard(paint, { x: st.card.x, y: st.card.y, w: st.card.w, h: st.card.h }, C, lit ? C.brassLight : null)
   // Raised, carved panels below.
-  const py = st.card.y + st.card.h + (st.spec.project ? 20 : 8)
+  const py = st.card.y + st.card.h + 21
   const pb = y + h - 14
   const px = x + 9
   const pw = w - 18
@@ -350,6 +356,21 @@ function endPanel(bm: Bitmap, st: StackBox, C: ShelfPalette, s: DrawState): Text
     { text: plural(st.spec.count, 'paper'), x: card.x + 2, y: card.y + 28, w: card.w - 4, h: 10, size: 11, weight: 500, color: '#6e5c46', alpha }
   ]
   if (st.spec.project) out.push(...signPlate(paint, st.spec.project, { x: x + 6, y: st.card.y + st.card.h + 4, w: w - 12, h: 12 }, C))
+  else {
+    // A reading collection's brass medallion with its initial, in the collection's enamel.
+    const mx = x + Math.floor(w / 2) - 7
+    const my = st.card.y + st.card.h + 3
+    paint(mx + 2, my, 11, 15, C.brassDark)
+    paint(mx, my + 2, 15, 11, C.brassDark)
+    paint(mx + 1, my + 1, 13, 13, C.brassDark)
+    paint(mx + 2, my + 1, 11, 13, C.brass)
+    paint(mx + 1, my + 2, 13, 11, C.brass)
+    paint(mx + 3, my + 2, 9, 11, en)
+    paint(mx + 2, my + 3, 11, 9, en)
+    paint(mx + 3, my + 2, 9, 1, enLight)
+    const initial = (st.spec.name.match(/[A-Za-z0-9]/)?.[0] ?? '·').toUpperCase()
+    out.push({ text: initial, x: mx + 1, y: my + 1, w: 13, h: 13, size: 15, min: 11, weight: 700, color: '#f6ecd4', alpha })
+  }
   if (hits) {
     // How many matched, on a tab clipped to the card.
     const label = String(hits)
@@ -374,7 +395,6 @@ export function drawHall(bm: Bitmap, h: Hall, C: ShelfPalette, s: DrawState): Te
   P.hallFloor(paint, C, { x: 0, y: h.floorLine, w: h.W, h: h.H - h.floorLine })
   // Shadows of the stacks on the floor, deep at the aisles' mouths.
   bm.blend(0, h.floorLine, h.W, 2, BLACK, 0.18)
-  for (const g of h.gaps) bm.blend(g.x0, h.floorLine, g.x1 - g.x0, 3, rgb(C.aisleDeep), 0.4)
   P.rug(paint, C, h.rug, { left: true, right: true })
 
   const texts: TextItem[] = []

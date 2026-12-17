@@ -17,7 +17,8 @@ Shelves is a toolbar toggle; Table stays the default. Both Shelves levels fill t
 - The New arrivals cart stands on the far left.
 - Every collection gets a stack: Projects first, then Reading, each group under a hanging sign. One row; scroll sideways when there are many.
 - Each stack end shows the name (crisp app font), the paper count, and the git sign for projects.
-- A bigger collection's stack reaches further back (a longer aisle).
+- Every stack is the same size; the count on its card says how big it is. Each collection has its own enamel colour.
+- Looking down each aisle you see books on one side only (one-point perspective); those shelves fill in as the collection grows.
 - Drag a book from the cart onto a stack end to file it there. Drop a PDF on a stack end to add it straight into that collection.
 - Search lights up stacks with hits and shows how many matched.
 - Click a stack end to enter that collection's room.

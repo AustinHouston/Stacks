@@ -66,7 +66,14 @@ describe('item.json', () => {
 
   it('lists every Item field except key', () => {
     expect(ITEM_FIELDS).toContain('proposedBy')
+    expect(ITEM_FIELDS).toContain('lastOpened')
     expect(ITEM_FIELDS).not.toContain('key' as never)
+  })
+
+  it('leaves out flags that are off (filing a book off the cart writes inbox: false)', () => {
+    const text = serializeItem({ ...item, inbox: false, unverified: false, starred: false, opened: true, lastOpened: '2026-12-17T00:00:00.000Z', lastPage: 3 })
+    expect(text).not.toMatch(/"(inbox|unverified|starred)"/)
+    expect(text).toContain('"lastPage": 3,\n  "lastOpened": "2026-12-17T00:00:00.000Z",\n  "opened": true,')
   })
 })
 

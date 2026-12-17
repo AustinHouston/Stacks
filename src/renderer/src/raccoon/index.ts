@@ -10,7 +10,6 @@
 //   rig.ts     the little raster the parts are built on
 //   draw.ts    painting it all, with its props and marks
 import type { Paint, Raccoon, RaccoonEvent, RaccoonHost } from '../contracts'
-import { reducedMotion as systemReducedMotion } from '../theme'
 import { BITS, REACTIONS } from './bits'
 import { Brain, BrainOptions, Look } from './brain'
 import { drawLook, figureFor } from './draw'
@@ -36,7 +35,8 @@ export const REACTION_LIST = Object.keys(REACTIONS)
 
 function safeReducedMotion(): boolean {
   try {
-    return typeof matchMedia === 'function' && systemReducedMotion()
+    // the system setting, read here rather than through theme.ts so the raccoon also runs outside a browser
+    return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
   } catch {
     return false
   }

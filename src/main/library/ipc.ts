@@ -9,6 +9,8 @@ import { Session } from './session'
 import type { Library } from './store'
 
 let session: Session | null = null
+/** How long quitting waits for changes under way to be written. */
+const QUIT_WAIT_MS = 10_000
 
 function broadcast(e: LibraryEvent): void {
   for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('stacks:event', e)
@@ -81,6 +83,15 @@ export function registerIpc(): void {
     const fn = handlers[m] as (...a: unknown[]) => Promise<unknown>
     ipcMain.handle(`stacks:${m}`, (_e, ...args: unknown[]) => fn(...args))
   }
-  // Write the index cache and stop watching when the app quits.
-  app.on('will-quit', () => void session?.close())
+  // On quit, let changes already under way finish (a big add, a reorder), write the index cache and stop
+  // watching, then quit for real. Without the wait, quitting mid-add left part of it on disk. The second quit waits a
+  // turn: called while Electron is still unwinding the quit just prevented (when there was nothing to wait for), it's ignored.
+  let closing = false
+  app.on('will-quit', (e) => {
+    if (closing || !session?.lib) return
+    closing = true
+    e.preventDefault()
+    const limit = new Promise((r) => setTimeout(r, QUIT_WAIT_MS))
+    void Promise.race([session.close().catch((err) => console.warn('[stacks] closing the library:', err)), limit]).finally(() => setTimeout(() => app.quit(), 0))
+  })
 }

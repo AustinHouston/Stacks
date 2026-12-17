@@ -5,10 +5,12 @@ import type { Collection, Highlight, Item, LibraryFile, Person } from '../../sha
 /** item.json's field order: the order of Item in src/shared/types.ts, without `key`. */
 export const ITEM_FIELDS = [
   'type', 'title', 'authors', 'year', 'journal', 'volume', 'issue', 'pages', 'doi', 'arxiv', 'url', 'abstract',
-  'tags', 'collections', 'added', 'read', 'lastPage', 'opened', 'starred', 'rating', 'pdf', 'retracted',
+  'tags', 'collections', 'added', 'read', 'lastPage', 'lastOpened', 'opened', 'starred', 'rating', 'pdf', 'retracted',
   'publishedVersion', 'inbox', 'unverified', 'proposedBy'
 ] as const
 
+/** Optional yes/no fields of an item, absent meaning no. */
+const FLAG_FIELDS = ['opened', 'starred', 'retracted', 'inbox', 'unverified']
 const PERSON_FIELDS = ['family', 'given']
 const PDF_FIELDS = ['hash', 'pages', 'size']
 const COLLECTION_FIELDS = ['id', 'name', 'parent', 'row', 'order']
@@ -44,6 +46,8 @@ function value(k: string, v: unknown): string {
 /** item.json text for an item (its key is the folder name, so it isn't written). */
 export function serializeItem(item: Item): string {
   const { key: _key, ...rest } = item
+  // A flag that is off is left out, as if never set: `"inbox": false` lines would only be noise in git diffs.
+  for (const k of FLAG_FIELDS) if ((rest as Record<string, unknown>)[k] === false) delete (rest as Record<string, unknown>)[k]
   const o = ordered(rest as Record<string, unknown>, [...ITEM_FIELDS])
   const lines = Object.entries(o).map(([k, v]) => `  ${JSON.stringify(k)}: ${value(k, v)}`)
   return `{\n${lines.join(',\n')}\n}\n`

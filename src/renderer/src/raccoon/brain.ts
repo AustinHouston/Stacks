@@ -3,8 +3,8 @@
 // book under the pointer, and keeps everything inside whatever geometry it's given. Deterministic
 // for a given seed, clock and host, so it can be tested without a DOM.
 import type { Plank, RaccoonEvent, RaccoonHost, StageGeometry } from '../contracts'
-import { BITS, BIT_NAMES, BIT_SCENES, BitName, POTTER, REACTIONS, Script, aside, dropKeys, potter } from './bits'
-import { Ctx, Fx, HALF, Held, Prop, State, Step, TALL, aisles, clampX, duration, ownFloor } from './steps'
+import { BITS, BIT_NAMES, BIT_SCENES, BitName, POTTER, REACTIONS, Script, aside, dropKeys, hello, potter } from './bits'
+import { Ctx, Fx, HALF, Held, Prop, State, Step, TALL, aisles, clampX, clearSpot, coversBooks, duration, extrasOf, ownFloor } from './steps'
 
 export interface BrainOptions {
   seed?: number
@@ -50,6 +50,7 @@ export function mulberry32(seed: number): () => number {
 }
 
 const BIT_MIN = 60000
+const DOUBLE_CLICK = 500 // ms between two clicks that make a hello
 const BIT_MAX = 120000
 const JUMP = 30000 // a gap between ticks longer than this (asleep, hidden) restarts the schedule
 
@@ -77,13 +78,18 @@ export class Brain {
   private script: Running | null = null
   private pending: RaccoonEvent | null = null
   private pendingDebug: string | null = null
-  private clicked = false
+  private clicked = 0
+  private lastClick = -Infinity
+  private heldAtClick: Held | null = null
   private last = -1
   private sig = ''
   private planksBefore: Plank[] = []
   private newPlank: { p: Plank; at: number } | null = null
   private g: StageGeometry
   private scene: StageGeometry['scene'] | null = null
+  /** Scene changes since it first appeared: the shelf's own 'scene' on mount needs no entrance. */
+  private changes = 0
+  private seenReal = false
   private rugX = 0
   private flash: { fx: Fx[]; until: number } | null = null
 
@@ -136,7 +142,7 @@ export class Brain {
   }
 
   click(): void {
-    this.clicked = true
+    this.clicked++
   }
 
   private ctx(now: number): Ctx {
@@ -156,7 +162,8 @@ export class Brain {
 
   /** Advance to time `now`. */
   update(now: number): void {
-    const first = this.last < 0
+    // the first look at a real scene (the shelf hands over a 1 px placeholder before each layout)
+    const first = !this.seenReal
     const jumped = !first && (now < this.last || now - this.last > JUMP)
     this.last = now
     const hour = (this.opts.clock?.() ?? new Date()).getHours()
@@ -165,8 +172,13 @@ export class Brain {
 
     this.g = ownFloor(this.host.geometry())
     const g = this.g
+    // nothing to stand on yet: wait for the real scene, keeping everything as it is
+    if (g.width < HALF * 2) return
+    this.seenReal = true
     const sig = signature(g)
     if (first) {
+      if (this.script) this.abort(true)
+      this.changes = 0
       this.sig = sig
       this.scene = g.scene
       this.planksBefore = g.planks.slice()
@@ -177,6 +189,7 @@ export class Brain {
     } else if (g.scene !== this.scene) {
       // a new scene: drop everything and come in after you
       this.scene = g.scene
+      this.changes++
       this.sig = sig
       this.planksBefore = g.planks.slice()
       this.newPlank = null
@@ -203,10 +216,19 @@ export class Brain {
     }
 
     if (this.clicked) {
-      this.clicked = false
-      const free = this.s.y === g.floorY && this.s.clip === null && this.s.clipX === null && !this.s.off && this.script?.kind !== 'reaction'
-      if (free) this.start({ name: 'keys', kind: 'reaction', steps: dropKeys() }, now)
-      else this.flash = { fx: [{ k: 'sparkle', x: this.s.x + this.s.face * 10, y: this.s.y - 14, n: 0 }], until: now + 900 }
+      // two clicks close together say hello; one drops its keys
+      const twice = this.clicked >= 2 || now - this.lastClick <= DOUBLE_CLICK
+      if (!twice) this.heldAtClick = this.s.held.find((h) => h.k === 'book') ?? null
+      this.clicked = 0
+      this.lastClick = twice ? -Infinity : now
+      const free = this.s.y === g.floorY && this.s.clip === null && this.s.clipX === null && !this.s.off
+      if (twice && !this.s.off && this.s.clipX === null && this.script?.name !== 'scene') {
+        const held = this.heldAtClick ?? this.s.held.find((h) => h.k === 'book') ?? null
+        this.heldAtClick = null
+        if (this.script) this.abort(false)
+        this.start({ name: 'hello', kind: 'reaction', steps: hello(this.ctx(now), held) }, now)
+      } else if (!twice && free && this.script?.kind !== 'reaction') this.start({ name: 'keys', kind: 'reaction', steps: dropKeys() }, now)
+      else if (!twice) this.flash = { fx: [{ k: 'sparkle', x: this.s.x + this.s.face * 13, y: this.s.y - 19, n: 0 }], until: now + 900 }
     }
     if (this.pendingDebug) {
       const name = this.pendingDebug
@@ -218,6 +240,7 @@ export class Brain {
         this.start({ name, kind: name in BITS ? 'bit' : name in POTTER ? 'potter' : 'reaction', steps }, now)
       }
     }
+    if (this.pending === 'scene' && this.changes === 0) this.pending = null // it was here all along
     if (this.pending) {
       const e = this.pending
       this.pending = null
@@ -253,8 +276,8 @@ export class Brain {
     s.held = [{ k: 'book', at: 'chest', color: '#36604a', open: true }]
     this.pending = null
     if (this.clicked) {
-      this.clicked = false
-      this.flash = { fx: [{ k: 'sparkle', x: s.x + 10, y: s.y - 14, n: 0 }], until: now + 900 }
+      this.clicked = 0
+      this.flash = { fx: [{ k: 'sparkle', x: s.x + 13, y: s.y - 19, n: 0 }], until: now + 900 }
     }
   }
 
@@ -451,10 +474,11 @@ export function rugSpot(g: StageGeometry): number {
   const w = g.width
   if (w < 60) return Math.round(w / 2)
   const blocked = (x: number): boolean =>
-    (!!g.cart && x + HALF > g.cart.x && x - HALF < g.cart.x + g.cart.w) || (!!g.door && x + HALF > g.door.x && x - HALF < g.door.x + g.door.w)
+    (!!g.cart && x + HALF > g.cart.x && x - HALF < g.cart.x + g.cart.w) || (!!g.door && x + HALF > g.door.x && x - HALF < g.door.x + g.door.w) || coversBooks(g, x)
   const gaps = aisles(g).filter((x) => !blocked(x))
   if (gaps.length) return clampX(g, gaps[0])
-  let x = Math.round(w * 0.12) + 24
-  for (let k = 0; k < 12 && blocked(x); k++) x += 24
-  return clampX(g, x)
+  // on the rug if it has one, else a little way in, wherever it hides no books
+  const rug = extrasOf(g).rug
+  const start = rug && rug.x1 - rug.x0 > HALF * 2 ? Math.round((rug.x0 + rug.x1) / 2) : Math.round(w * 0.12) + 24
+  return clearSpot(g, start) ?? clampX(g, start)
 }

@@ -1,5 +1,5 @@
-// Fake scenes for the raccoon lab and tests, at the Shelf view's scale (books 44–60 px tall and 16–20
-// wide, planks 64 px apart, the raccoon 48 px): the hall of stack ends with the cart on the far left,
+// Fake scenes for the raccoon lab and tests, at the Shelf view's scale (books 54–66 px tall and 18–24
+// wide, planks 76 px apart, the raccoon 64 px): the hall of stack ends with the cart on the far left,
 // a collection's room with bookcases, a lamp and a door, and the triage room with a table and crates.
 import type { Plank, StageGeometry } from '../contracts'
 import type { Item } from '../../../shared/types'
@@ -61,23 +61,25 @@ function nearest(books: FakeBook[]) {
 
 function fillPlank(p: Plank, r: () => number, books: FakeBook[], key: { k: number }, lying = false): void {
   let bx = p.x0 + 2
-  while (bx < p.x1 - 18) {
-    const w = 16 + Math.floor(r() * 5)
-    const h = lying ? 8 : 44 + Math.floor(r() * 17)
+  while (bx < p.x1 - 24) {
+    const w = lying ? 34 + Math.floor(r() * 10) : 18 + Math.floor(r() * 7)
+    const h = lying ? 8 : 54 + Math.floor(r() * 13)
     const id = `book${key.k++}`
     const item = { key: id, type: 'article', title: id, authors: [], tags: [], collections: [], added: '', read: 'unread', opened: r() < 0.6 } as unknown as Item
-    books.push({ x: bx, y: p.y - h, w: lying ? w + 10 : w, h, item, color: CLOTH[Math.floor(r() * CLOTH.length)] })
-    bx += (lying ? w + 14 : w) + (r() < 0.12 ? 4 : 0)
+    books.push({ x: bx, y: p.y - h, w, h, item, color: CLOTH[Math.floor(r() * CLOTH.length)] })
+    bx += w + (lying ? 6 : 0) + (r() < 0.12 ? 4 : 0)
+    if (lying) break // one small pile per tray is plenty
   }
 }
 
-/** A fake scene. The default is a room. */
+/** A fake scene, laid out like the Shelf view's own (a 44 x 100 door, 80-wide bookcases with planks 76 apart,
+ *  books 18–24 wide and 54–66 tall, 58 x 36 crates). The default is a room. */
 export function fakeLibrary(opts: FakeOptions = {}): FakeLibrary {
   const scene = opts.scene ?? 'room'
   const W = opts.width ?? 720
-  const H = opts.height ?? 360
-  const wallY = H - 60
-  const floorY = H - 26
+  const H = opts.height ?? 350
+  const floorY = scene === 'hall' ? H - 28 : H - 42
+  const wallY = floorY - 14
   const r = rng(opts.seed ?? 7)
   const planks: Plank[] = []
   const tops: Plank[] = []
@@ -92,64 +94,71 @@ export function fakeLibrary(opts: FakeOptions = {}): FakeLibrary {
   let rug: FakeLibrary['rug'] = null
 
   if (scene === 'hall') {
-    // stack ends with aisles between, the cart on the far left, a runner down the main aisle
-    cart = { x: 12, y: floorY - 62, w: 80, h: 62 }
+    // stack ends with aisles between (a skyline: small collections stand lower), the cart on the far left,
+    // a runner down the main aisle
+    cart = { x: 18, y: floorY - 88, w: 92, h: 78 }
     const n = opts.cases ?? 6
     for (let i = 0; i < n; i++) {
-      const x = 130 + i * 100
-      if (x + 60 > W - 8) break
-      const top = 40 + (i % 3) * 6
-      const box = { x, y: top, w: 60, h: wallY - top }
-      decor.push({ kind: 'stack', box, name: i < 2 ? `Project ${i + 1}` : `Reading ${i - 1}` })
-      tops.push({ x0: x, x1: x + 60, y: top })
-      if (i < 2) signs.push({ ...box, unpushed: i === 1 })
+      const x = 163 + i * 108
+      if (x + 72 > W - 8) break
+      const top = 70 + [0, 18, 9][i % 3]
+      const box = { x: x + 3, y: top, w: 66, h: floorY - 6 - top }
+      decor.push({ kind: 'stack', box, name: i < 3 ? `Project ${i + 1}` : `Reading ${i - 2}` })
+      tops.push({ x0: x, x1: x + 72, y: top })
+      if (i < 3) signs.push({ x: x + 9, y: top + 13, w: 54, h: 44, unpushed: i === 2 })
     }
-    rug = { x0: 0, x1: W, y: wallY + 10, h: 30 }
-    extras.rug = { x0: 0, x1: W }
+    rug = { x0: 8, x1: W - 8, y: floorY - 14, h: 26 }
+    extras.rug = { x0: 8, x1: W - 8 }
   } else if (scene === 'room') {
-    door = { x: 22, y: wallY - 60, w: 30, h: 60 }
+    door = { x: 49, y: floorY - 100, w: 44, h: 100 }
     decor.push({ kind: 'door', box: door })
     const n = opts.cases ?? 3
-    const xs = [86, 228, 470, 612].slice(0, n)
+    const xs = [168, 300, 520, 620].slice(0, n)
     for (const x of xs) {
-      const cw = 128
+      const cw = 80
       if (x + cw > W - 6) break
-      const top = 36
-      cases.push({ x, y: top, w: cw, h: wallY - top })
-      tops.push({ x0: x - 2, x1: x + cw + 2, y: top })
-      for (let py = top + 72; py <= wallY - 4; py += 64) {
-        const p = { x0: x + 6, x1: x + cw - 6, y: py }
+      const top = 61
+      cases.push({ x, y: top, w: cw, h: floorY - top })
+      tops.push({ x0: x - 3, x1: x + cw + 3, y: top })
+      for (let py = floorY - 14; py >= top + 70; py -= 76) {
+        const p = { x0: x + 8, x1: x + cw - 8, y: py }
         planks.push(p)
         fillPlank(p, r, books, key)
       }
     }
-    if (W >= 600) {
-      extras.lamp = { x: 372, y: wallY - 64, w: 18, h: 64 }
-      decor.push({ kind: 'window', box: { x: 398, y: 120, w: 40, h: 56 } })
+    if (W >= 520) {
+      extras.lamp = { x: 423, y: floorY - 62, w: 18, h: 64 }
+      decor.push({ kind: 'window', box: { x: 440, y: 120, w: 40, h: 64 } })
       decor.push({ kind: 'lamp', box: extras.lamp })
-      decor.push({ kind: 'armchair', box: { x: 404, y: wallY - 36, w: 40, h: 36 } })
+      decor.push({ kind: 'armchair', box: { x: 448, y: floorY - 40, w: 44, h: 40 } })
     }
-    if (cases.length) signs.push({ x: cases[0].x + 24, y: 14, w: 80, h: 16, unpushed: true })
-    rug = { x0: 150, x1: Math.min(W - 40, 560), y: wallY + 10, h: 26 }
+    signs.push({ x: 49, y: 140, w: 100, h: 54, unpushed: true })
+    rug = { x0: 165, x1: Math.min(W - 40, 560), y: floorY - 12, h: 24 }
     extras.rug = { x0: rug.x0, x1: rug.x1 }
   } else {
-    door = { x: 22, y: wallY - 60, w: 30, h: 60 }
+    door = { x: 22, y: floorY - 100, w: 44, h: 100 }
     decor.push({ kind: 'door', box: door })
-    const table = { x: 190, y: floorY - 34, w: 130, h: 34 }
+    const table = { x: 96, y: floorY - 34, w: 96, h: 34 }
     decor.push({ kind: 'table', box: table })
     extras.table = table
-    const tp = { x0: table.x + 4, x1: table.x + table.w - 4, y: table.y }
+    const tp = { x0: table.x + 2, x1: table.x + table.w - 2, y: table.y + 1 }
     planks.push(tp)
     fillPlank(tp, r, books, key, true)
+    extras.lamp = { x: 206, y: floorY - 62, w: 18, h: 64 }
+    decor.push({ kind: 'lamp', box: extras.lamp })
     extras.crates = []
-    for (let i = 0; i < 6; i++) {
-      const x = 360 + i * 56
-      if (x + 44 > W - 6) break
-      const c = { x, y: wallY - 30, w: 44, h: 30 }
-      extras.crates.push(c)
-      decor.push({ kind: 'crate', box: c, name: ['Thesis', 'Methods', 'Reading', 'Detectors', 'Later', 'Misc'][i] })
+    const names = ['Thesis', 'Methods', 'Reading', 'Detectors', 'Later', 'Misc', 'Optics', 'Theory']
+    for (const row of [0, 1]) {
+      for (let i = 0; i < 4; i++) {
+        const x = 242 + row * 2 + i * 62
+        if (x + 58 > W - 6) break
+        const c = { x, y: floorY - 34 - row * 37, w: 58, h: 36 }
+        extras.crates.push(c)
+        decor.push({ kind: 'crate', box: c, name: names[row * 4 + i] })
+        if (row === 1) tops.push({ x0: c.x, x1: c.x + c.w, y: c.y })
+      }
     }
-    rug = { x0: 120, x1: 360, y: wallY + 10, h: 24 }
+    rug = { x0: 80, x1: 208, y: floorY - 12, h: 22 }
     extras.rug = { x0: rug.x0, x1: rug.x1 }
   }
 

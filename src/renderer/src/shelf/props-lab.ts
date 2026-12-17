@@ -116,6 +116,14 @@ function hall(row: HTMLElement, night: boolean): void {
   })
 }
 
+/** The top of a room's wall: crown moulding, frieze, picture rail. */
+function upperWall(paint: Paint, W: number, night: boolean): void {
+  const pal = palette()
+  P.crownMoulding(paint, pal, { x: 0, y: 0, w: W, h: P.BAND.crownMoulding })
+  P.frieze(paint, pal, { x: 0, y: P.BAND.crownMoulding - 2, w: W, h: P.BAND.frieze }, night)
+  P.pictureRail(paint, pal, { x: 0, y: P.BAND.crownMoulding - 2 + P.BAND.frieze, w: W, h: P.BAND.pictureRail })
+}
+
 function room(row: HTMLElement, night: boolean): void {
   const W = 420
   const wallH = 200
@@ -123,6 +131,9 @@ function room(row: HTMLElement, night: boolean): void {
   fig(row, `Room ${night ? 'night' : 'day'}`, W, wallH + floorH, (paint) => {
     const pal = palette()
     P.roomWall(paint, pal, { x: 0, y: 0, w: W, h: wallH }, night)
+    upperWall(paint, W, night)
+    P.chart(paint, pal, { x: 340, y: 130 - S_.chart.h, ...S_.chart }, 1)
+    P.wallSconce(paint, pal, { x: 208, y: 96, ...S_.wallSconce }, night)
     P.roomFloor(paint, pal, { x: 0, y: wallH, w: W, h: floorH })
     P.roomRug(paint, pal, { x: 80, y: wallH + 6, w: 260, h: 22 })
     P.door(paint, pal, { x: 14, y: wallH - S_.door.h, ...S_.door }, false)
@@ -132,8 +143,8 @@ function room(row: HTMLElement, night: boolean): void {
     P.decor(paint, pal, { x: 186, y: 66, ...P.DECOR_SIZE.clock }, 'clock', night)
     P.decor(paint, pal, { x: 120, y: wallH - P.DECOR_SIZE.sideTable.h + 2, ...P.DECOR_SIZE.sideTable }, 'sideTable', night)
     P.armchair(paint, pal, { x: 236, y: wallH - 34, w: 40, h: 36 })
-    P.painting(paint, pal, { x: 340, y: 60, ...S_.painting }, 1)
     P.lamp(paint, pal, { x: 290, y: wallH - 64, w: 18, h: 64 }, night)
+    P.pendantLamp(paint, pal, { x: 170, y: 0, w: S_.pendantLamp.w, h: 48 }, night)
   })
 }
 
@@ -145,6 +156,9 @@ function triage(row: HTMLElement, night: boolean): void {
     const pal = palette()
     P.roomWall(paint, pal, { x: 0, y: 0, w: W, h: wallH }, night)
     P.roomFloor(paint, pal, { x: 0, y: wallH, w: W, h: floorH })
+    upperWall(paint, W, night)
+    P.chart(paint, pal, { x: 70, y: 50, ...S_.chart }, 0)
+    P.pendantLamp(paint, pal, { x: 290, y: 0, w: S_.pendantLamp.w, h: 40 }, night)
     P.door(paint, pal, { x: 8, y: wallH - S_.door.h, ...S_.door }, false)
     const tb = { x: 64, y: wallH - 34 + 4, w: 96, h: 34 }
     P.table(paint, pal, tb)
@@ -184,7 +198,27 @@ function alone(): void {
   fig(r1, 'door hover', S_.door.w + 8, S_.door.h + 8, (p) => P.door(p, pal, { x: 4, y: 4, ...S_.door }, true))
   fig(r1, 'door small (30×60)', 38, 68, (p) => P.door(p, pal, { x: 4, y: 4, w: 30, h: 60 }, false))
   fig(r1, 'clock', 28, 28, (p) => P.decor(p, pal, { x: 4, y: 4, ...P.DECOR_SIZE.clock }, 'clock'))
-  fig(r1, 'side table', 34, 38, (p) => P.decor(p, pal, { x: 4, y: 4, ...P.DECOR_SIZE.sideTable }, 'sideTable'))
+  fig(r1, 'side table', P.DECOR_SIZE.sideTable.w + 8, P.DECOR_SIZE.sideTable.h + 8, (p) => P.decor(p, pal, { x: 4, y: 4, ...P.DECOR_SIZE.sideTable }, 'sideTable'))
+  const ru = section('Upper wall: mouldings, frieze, lights, charts')
+  for (const night of [false, true]) {
+    fig(ru, `upper wall bands ${night ? 'night' : 'day'}`, 160, 48, (p) => {
+      P.roomWall(p, pal, { x: 0, y: 0, w: 160, h: 48 }, night)
+      upperWall(p, 160, night)
+    })
+  }
+  for (const night of [false, true]) {
+    fig(ru, `pendant ${night ? 'night' : 'day'}`, 80, 120, (p) => {
+      P.roomWall(p, pal, { x: 0, y: 0, w: 80, h: 120 }, night)
+      P.pendantLamp(p, pal, { x: 27, y: 0, ...S_.pendantLamp }, night)
+    })
+    fig(ru, `wall sconce ${night ? 'night' : 'day'}`, 50, 44, (p) => {
+      P.roomWall(p, pal, { x: 0, y: 0, w: 50, h: 44 }, night)
+      P.wallSconce(p, pal, { x: 17, y: 8, ...S_.wallSconce }, night)
+    })
+  }
+  for (let v = 0; v < 2; v++) fig(ru, `chart ${v}`, S_.chart.w + 8, S_.chart.h + 8, (p) => P.chart(p, pal, { x: 4, y: 4, ...S_.chart }, v))
+  fig(ru, 'chain', 20, 40, (p) => P.chain(p, pal, 10, 2, 38))
+
   const rp = section('Paintings (variant 0–3), the cart')
   for (let v = 0; v < 4; v++) fig(rp, `painting ${v}`, S_.painting.w + 8, S_.painting.h + 8, (p) => P.painting(p, pal, { x: 4, y: 4, ...S_.painting }, v))
   fig(rp, 'cart', S_.cart.w + 8, S_.cart.h + 8, (p) => P.cart(p, pal, { x: 4, y: 4, ...S_.cart }))

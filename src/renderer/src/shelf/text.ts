@@ -25,6 +25,8 @@ export interface TextItem {
   tabular?: boolean
   /** Line height as a multiple of the font size (default 1.18). */
   leading?: number
+  /** Shrink a one-line text down to this many CSS px (at the usual scale) before cutting it with "…". */
+  shrink?: number
 }
 
 /** Where the scene sits on the screen canvas. */
@@ -108,8 +110,18 @@ export function drawTexts(ctx: CanvasRenderingContext2D, items: readonly TextIte
     const bw = t.w * v.dev
     const bh = t.h * v.dev
     if (X > W || X + bw < 0) continue
-    const { font, px } = fontFor(t, cssPerArt, v.dpr)
+    let { font, px } = fontFor(t, cssPerArt, v.dpr)
     ctx.font = font
+    if (t.shrink && (t.lines ?? 1) === 1) {
+      const room = t.rot ? bh : bw
+      const wide = ctx.measureText(t.text).width
+      if (wide > room) {
+        const floor = Math.round(t.shrink * (cssPerArt / 2) * v.dpr * 2) / 2
+        px = Math.max(floor, Math.floor(((px * room) / wide) * 2) / 2)
+        font = `${t.weight ?? 500} ${px}px ${FONT}`
+        ctx.font = font
+      }
+    }
     ctx.fillStyle = t.color
     ctx.globalAlpha = t.alpha ?? 1
     const lh = Math.round(px * (t.leading ?? 1.18))

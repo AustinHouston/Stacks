@@ -31,6 +31,9 @@ export const SIZE = {
   crate: { w: 52, h: 36 },
   cart: { w: 92, h: 78 }, // the New arrivals book truck; its handle top to the floor under its wheels
   painting: { w: 44, h: 38 }, // frame 44 × 34 under a 4 px hook and wire
+  chart: { w: 64, h: 50 }, // frame 64 × 46 under a 4 px hook and wire
+  pendantLamp: { w: 26, h: 60 }, // the chain stretches with the height; the shade is the bottom 12 px
+  wallSconce: { w: 16, h: 28 },
 } as const
 
 /** How far the lamp's light spills outside its box. It is dithered translucent light laid over whatever is
@@ -151,22 +154,22 @@ function tones(pal: PixelPalette, night = false): Tones {
   if (hit) return hit
   const bg0 = parse(pal.bg)
   const dark = pal.dark === 'true' || lum(bg0) < 0.32
-  // Night: the room dims toward a dusky plum-brown and the lamps take over. A dark theme is already dim.
-  const dusk: RGB = [96, 54, 36]
-  const duskWood: RGB = [44, 28, 22]
-  const nt = night ? (dark ? 0.2 : 0.58) : 0
-  const nw = night ? (dark ? 0.15 : 0.35) : 0
-  const wall = mix(dark ? mix(bg0, [92, 58, 44], 0.3) : bg0, dusk, nt)
-  const wood = mix(parse(pal.wood), duskWood, nw)
-  const woodTop = mix(parse(pal.woodTop), duskWood, nw)
-  const woodDark = mix(parse(pal.woodDark), duskWood, nw)
+  // Night: the lamps take over. Colours are multiplied by warm lamplight (blue falls away fastest), so walls go
+  // a deep amber-brown rather than grey. A dark theme is already dim and shifts only a little.
+  const mul = (c: RGB, f: RGB): RGB => c.map((v, i) => Math.round(v * f[i])) as RGB
+  const fWall: RGB = night ? (dark ? [0.9, 0.82, 0.76] : [0.66, 0.5, 0.38]) : [1, 1, 1]
+  const fWood: RGB = night ? (dark ? [0.9, 0.84, 0.8] : [0.74, 0.62, 0.52]) : [1, 1, 1]
+  const wall = mul(dark ? mix(bg0, [92, 58, 44], 0.3) : bg0, fWall)
+  const wood = mul(parse(pal.wood), fWood)
+  const woodTop = mul(parse(pal.woodTop), fWood)
+  const woodDark = mul(parse(pal.woodDark), fWood)
   const floor = parse(pal.floor)
   const floorTop = pal.floorTop ? parse(pal.floorTop) : mix(floor, WHITE, dark ? 0.08 : 0.16)
   const floorDark = pal.floorDark ? parse(pal.floorDark) : mix(floor, BLACK, 0.25)
   const paper = parse(pal.paper)
-  const pine = mix(mix(parse(pal.wood), [214, 172, 116], 0.45), duskWood, nw)
+  const pine = mul(mix(parse(pal.wood), [214, 172, 116], 0.45), fWood)
   // Warm wallpaper for the rooms: a dusty terracotta-rose by day, a deep oxblood in a dark theme.
-  const wp = mix(dark ? mix(bg0, [112, 52, 50], 0.5) : mix(bg0, [196, 132, 104], 0.36), dusk, nt)
+  const wp = mul(dark ? mix(bg0, [112, 52, 50], 0.5) : mix(bg0, [196, 132, 104], 0.36), fWall)
   // Fixed tones dim a little in a dark theme, so they glow in the lamplight instead of glaring.
   const k = (c: RGB): string => hex(dark ? mix(c, [26, 20, 28], 0.14) : c)
   const daySky: RGB[] = [[104, 160, 212], [146, 192, 228], [200, 224, 238]]
@@ -267,6 +270,24 @@ function clip(paint: Paint, b: PropBox): Paint {
     const x1 = Math.min(x + w, b.x + b.w)
     const y1 = Math.min(y + h, b.y + b.h)
     if (x1 > x0 && y1 > y0) paint(x0, y0, x1 - x0, y1 - y0, c)
+  }
+}
+
+/** A paint that leaves the pixels where `hole` is true unpainted (box: where the hole can be, for speed). */
+function except(paint: Paint, hole: (x: number, y: number) => boolean, box: PropBox): Paint {
+  return (x, y, w, h, c) => {
+    if (x >= box.x + box.w || x + w <= box.x || y >= box.y + box.h || y + h <= box.y) return paint(x, y, w, h, c)
+    for (let yy = y; yy < y + h; yy++) {
+      let start = -1
+      for (let xx = x; xx <= x + w; xx++) {
+        const on = xx < x + w && !hole(xx, yy)
+        if (on && start < 0) start = xx
+        if (!on && start >= 0) {
+          paint(start, yy, xx - start, 1, c)
+          start = -1
+        }
+      }
+    }
   }
 }
 
@@ -810,13 +831,7 @@ export function hangingSign(paint: Paint, pal: PixelPalette, b0: PropBox): void 
   // chains, each from a hook above
   for (const cx of [x0 + 8, x1 - 9]) {
     p(cx - 1, b.y, 3, 1, t.brassLo)
-    for (let y = b.y + 1; y < py; y++) {
-      if ((y - b.y) % 2 === 1) p(cx, y, 1, 1, t.brassHi)
-      else {
-        p(cx - 1, y, 1, 1, t.brassLo)
-        p(cx + 1, y, 1, 1, t.brass)
-      }
-    }
+    chain(p, pal, cx, b.y + 1, py - 1)
   }
   // the board: notched corners, a dark outline, a wooden frame lit from above, a gilt fillet, a cream face
   p(x0 + 1, py, b.w - 2, ph, t.woodDeep)
@@ -1490,10 +1505,19 @@ export function cartShelves(b0: PropBox): { x0: number; x1: number; y: number }[
 export function cart(paint: Paint, pal: PixelPalette, b0: PropBox, opts: { front?: boolean } = {}): void {
   const b = ib(b0)
   const t = tones(pal)
-  const p = clip(paint, b)
   const { x, w } = b
   const ground = b.y + b.h
   const trays = cartShelves(b).map((s) => s.y)
+  // the hand-hole in the tall end board is a real cut-out: nothing is painted there, so the wall shows through
+  const hx = x + 4
+  const hy = trays[0] - 27
+  const hole = (px: number, py: number): boolean => {
+    const r = py - hy
+    const c = px - hx
+    if (r < 0 || r > 2 || c < 0 || c > 3) return false
+    return r > 0 || c === 1 || c === 2
+  }
+  const p = except(clip(paint, b), hole, { x: hx, y: hy, w: 4, h: 3 })
   const tx0 = x + 10
   const tx1 = x + w - 6
   const lips = (): void => {
@@ -1540,13 +1564,13 @@ export function cart(paint: Paint, pal: PixelPalette, b0: PropBox, opts: { front
     p(px, ptop, pw, 1, t.woodHi)
     p(px, base - 1, pw, 1, t.woodDeep)
   }
-  // the hand-hole, its lower lip worn bright, and a brass cap on the tall board
-  const hx = x + 3
-  const hy = top - 27
-  p(hx + 1, hy, 4, 1, t.woodDeep)
-  p(hx, hy + 1, 6, 3, t.woodDeep)
-  p(hx + 1, hy + 4, 4, 1, t.woodDeep)
-  p(hx + 1, hy + 5, 4, 1, t.woodHi)
+  // the hand-hole's edges: shadowed above, its lower lip worn bright; a brass cap on the tall board
+  p(hx + 1, hy - 1, 2, 1, t.woodDeep)
+  p(hx, hy, 1, 1, t.woodDeep)
+  p(hx + 3, hy, 1, 1, t.woodDeep)
+  p(hx - 1, hy + 1, 1, 2, t.woodDark)
+  p(hx + 4, hy + 1, 1, 2, t.woodTop)
+  p(hx, hy + 3, 4, 1, t.woodHi)
   p(x + 3, top - 34, 6, 1, t.brassHi)
   p(x + 2, top - 33, 8, 1, t.brass)
   // base rail and casters
@@ -1694,27 +1718,11 @@ function ship(p: Paint, t: Tones, c: PropBox): void {
   p(sx + 8, hz - 4, 4, 1, k([50, 32, 26]))
 }
 
-// A head-and-shoulders silhouette facing left (12 × 19).
-const PROFILE = [
-  '....XXXXX...',
-  '...XXXXXXX..',
-  '..XXXXXXXXX.',
-  '..XXXXXXXXXX',
-  '.XXXXXXXXXXX',
-  '.XXXXXXXXXXX',
-  'XXXXXXXXXXXX',
-  'XXXXXXXXXXX.',
-  '.XXXXXXXXXX.',
-  'XXXXXXXXXXX.',
-  'XXXXXXXXXX..',
-  '.XXXXXXXXX..',
-  'XXXXXXXXXX..',
-  '.XXXXXXXXX..',
-  '..XXXXXXX...',
-  '....XXXXX...',
-  '...XXXXXXX..',
-  '.XXXXXXXXXXX',
-  'XXXXXXXXXXXX',
+// A head-and-shoulders silhouette facing left, as [left, right] columns per row (15 wide, 20 tall): a bun at
+// the back, a clear brow, nose, lips and chin, a slim neck.
+const PROFILE: [number, number][] = [
+  [5, 9], [3, 11], [2, 12], [2, 13], [1, 14], [1, 14], [1, 13], [1, 11], [2, 10], [0, 10],
+  [2, 10], [1, 10], [2, 10], [1, 10], [3, 9], [5, 9], [5, 9], [3, 11], [1, 13], [0, 14],
 ]
 
 function portrait(p: Paint, t: Tones, c: PropBox): void {
@@ -1724,23 +1732,22 @@ function portrait(p: Paint, t: Tones, c: PropBox): void {
     for (let xx = c.x; xx < c.x + c.w; xx++) if ((xx + yy) % 2 === 0 && (xx - c.x < 2 || c.x + c.w - xx <= 2)) p(xx, yy, 1, 1, k([32, 52, 44]))
   const cx = c.x + c.w / 2
   const cy = c.y + c.h / 2
-  const rx = Math.min(c.w * 0.34, 12)
+  const rx = Math.min(c.w * 0.38, 14)
   const ry = c.h / 2 - 1
   runs(p, c.x, c.y, c.w, c.h, (xx, yy) => {
     const d = ((xx + 0.5 - cx) / rx) ** 2 + ((yy + 0.5 - cy) / ry) ** 2
-    if (d <= 0.78) return k([234, 222, 194])
+    if (d <= 0.8) return k([234, 222, 194])
     if (d <= 1) return k([198, 158, 80])
     return null
   })
-  const px = Math.round(cx - 6)
-  const py = Math.round(cy + ry * 0.88 - PROFILE.length)
-  PROFILE.forEach((row, r) => {
-    for (let i = 0; i < row.length; i++) {
-      if (row[i] !== 'X') continue
-      const xx = px + i
-      const yy = py + r
+  const px = Math.round(cx - 7)
+  const py = Math.round(cy - 10)
+  PROFILE.forEach(([l, r], i) => {
+    for (let j = l; j <= r; j++) {
+      const xx = px + j
+      const yy = py + i
       const d = ((xx + 0.5 - cx) / rx) ** 2 + ((yy + 0.5 - cy) / ry) ** 2
-      if (d <= 0.78) p(xx, yy, 1, 1, k([30, 26, 32]))
+      if (d <= 0.8) p(xx, yy, 1, 1, k([30, 26, 32]))
     }
   })
 }
@@ -1748,8 +1755,8 @@ function portrait(p: Paint, t: Tones, c: PropBox): void {
 function stillLife(p: Paint, t: Tones, c: PropBox): void {
   const k = t.k
   p(c.x, c.y, c.w, c.h, k([56, 40, 34]))
-  // a little light from the upper left
-  glow(p, c.x + c.w * 0.3, c.y + c.h * 0.35, c.w * 0.5, c.h * 0.5, 1, 'rgba(255,214,150,0.12)')
+  // a red drape hanging in folds at the right
+  for (let xx = c.x + Math.round(c.w * 0.8); xx < c.x + c.w; xx++) p(xx, c.y, 1, c.h, k(mod(xx, 3) === 0 ? [96, 26, 32] : mod(xx, 3) === 1 ? [150, 40, 44] : [124, 32, 38]))
   const ty = c.y + c.h - 7
   p(c.x, ty, c.w, 7, k([104, 72, 48]))
   p(c.x, ty, c.w, 1, k([150, 108, 70]))
@@ -1781,7 +1788,7 @@ function stillLife(p: Paint, t: Tones, c: PropBox): void {
 export type DecorKind = 'clock' | 'sideTable'
 export const DECOR_SIZE: Record<DecorKind, { w: number; h: number }> = {
   clock: { w: 20, h: 20 },
-  sideTable: { w: 26, h: 30 },
+  sideTable: { w: 31, h: 36 },
 }
 
 /** Draw a decor prop (sizes in DECOR_SIZE; the side table stands on the box's bottom edge). `night` puts steam
@@ -1824,7 +1831,7 @@ export function decor(paint: Paint, pal: PixelPalette, b0: PropBox, kind: DecorK
   // side table: a round top seen edge-on, a turned pedestal, splayed feet
   const { x, w } = b
   const floor = b.y + b.h
-  const topY = b.y + 12
+  const topY = b.y + 13
   p(x, topY, w, 1, t.woodHi)
   p(x, topY + 1, w, 1, t.woodTop)
   p(x, topY + 2, w, 1, t.wood)
@@ -1835,26 +1842,28 @@ export function decor(paint: Paint, pal: PixelPalette, b0: PropBox, kind: DecorK
   const colBot = floor - 4
   for (let yy = colTop; yy < colBot; yy++) {
     const f = (yy - colTop) / Math.max(1, colBot - colTop)
-    const hw = f > 0.3 && f < 0.6 ? 3 : f > 0.2 && f < 0.7 ? 2 : 1
+    const hw = f > 0.3 && f < 0.6 ? 4 : f > 0.2 && f < 0.7 ? 3 : 2
     p(cx - hw, yy, hw * 2, 1, t.wood)
     p(cx - hw, yy, 1, 1, t.woodTop)
     p(cx + hw - 1, yy, 1, 1, t.woodDark)
   }
   for (let i = 0; i < 4; i++) {
-    p(cx - 2 - i * 2, colBot + i, 3, 1, t.wood)
-    p(cx - 1 + i * 2, colBot + i, 3, 1, t.woodDark)
+    p(cx - 3 - i * 3, colBot + i, 4, 1, t.wood)
+    p(cx - 1 + i * 3, colBot + i, 4, 1, t.woodDark)
   }
-  p(cx - 10, floor - 1, 3, 1, t.woodDeep)
-  p(cx + 7, floor - 1, 3, 1, t.woodDeep)
+  p(cx - 14, floor - 1, 4, 1, t.woodDeep)
+  p(cx + 10, floor - 1, 4, 1, t.woodDeep)
   // two books lying on the right
-  const bkx = x + w - 13
-  p(bkx, topY - 3, 11, 3, t.k([48, 68, 108]))
-  p(bkx, topY - 3, 11, 1, t.k([80, 100, 140]))
-  p(bkx + 10, topY - 2, 1, 2, t.k([236, 226, 200]))
-  p(bkx + 1, topY - 6, 9, 3, t.k([124, 54, 50]))
-  p(bkx + 1, topY - 6, 9, 1, t.k([160, 84, 76]))
-  p(bkx + 9, topY - 5, 1, 2, t.k([236, 226, 200]))
-  p(bkx + 3, topY - 5, 4, 1, t.gold)
+  const bkx = x + w - 15
+  p(bkx, topY - 3, 13, 3, t.k([48, 68, 108]))
+  p(bkx, topY - 3, 13, 1, t.k([80, 100, 140]))
+  p(bkx + 12, topY - 2, 1, 2, t.k([236, 226, 200]))
+  p(bkx + 1, topY - 6, 11, 3, t.k([124, 54, 50]))
+  p(bkx + 1, topY - 6, 11, 1, t.k([160, 84, 76]))
+  p(bkx + 11, topY - 5, 1, 2, t.k([236, 226, 200]))
+  p(bkx + 3, topY - 5, 5, 1, t.gold)
+  p(bkx + 2, topY - 8, 9, 2, t.k([70, 104, 76]))
+  p(bkx + 2, topY - 8, 9, 1, t.k([100, 136, 104]))
   // a teacup on its saucer
   const ux = x + 4
   p(ux - 1, topY - 1, 10, 1, t.card)
@@ -1869,4 +1878,319 @@ export function decor(paint: Paint, pal: PixelPalette, b0: PropBox, kind: DecorK
   // steam
   const steam = night ? 'rgba(255,240,220,0.55)' : 'rgba(255,255,255,0.6)'
   for (const [dx, dy] of [[3, -8], [4, -9], [3, -10], [5, -8], [6, -10], [5, -11]]) p(ux + dx, topY + dy, 1, 1, steam)
+}
+
+// ---------- The upper wall: mouldings, a frieze, ceiling and wall lights, charts ----------
+
+/** Natural heights of the stretchable bands for the top of a room's wall (any width; patterns follow absolute x). */
+export const BAND = { crownMoulding: 16, frieze: 18, pictureRail: 5 } as const
+
+/** How far the pendant lamp's and the wall sconce's light spills outside their boxes (translucent dithered light
+ *  over whatever is drawn first, like LAMP_SPILL). The pendant's pool falls below it. */
+export const PENDANT_SPILL = { side: 24, above: 0, below: 50 } as const
+export const SCONCE_SPILL = { side: 14, above: 8, below: 4 } as const
+
+/** A brass chain hanging at x from y0 to y1: oval links seen face-on, alternating with links seen edge-on. */
+export function chain(paint: Paint, pal: PixelPalette, x: number, y0: number, y1: number): void {
+  const t = tones(pal)
+  const cx = Math.round(x)
+  const a = Math.round(y0)
+  for (let y = a; y < Math.round(y1); y++) {
+    const r = mod(y - a, 6)
+    if (r === 0 || r === 3) paint(cx, y, 1, 1, t.brass)
+    else if (r === 1 || r === 2) {
+      paint(cx - 1, y, 1, 1, t.brassHi)
+      paint(cx + 1, y, 1, 1, t.brassLo)
+    } else paint(cx, y, 1, 1, r === 4 ? t.brassLo : t.brassHi)
+  }
+}
+
+/** A deep crown moulding where the wall meets the ceiling: a flat fascia (it takes up extra height), a cove, a
+ *  row of dentils, egg-and-dart, a bead, and a soft translucent shadow on the wall in its last two rows. */
+export function crownMoulding(paint: Paint, pal: PixelPalette, b0: PropBox): void {
+  const b = ib(b0)
+  const p = clip(paint, b)
+  const t = tones(pal)
+  const { x, w } = b
+  let y = b.y
+  const row = (c: string, n = 1): void => {
+    p(x, y, w, n, c)
+    y += n
+  }
+  row(t.woodDeep)
+  const fascia = Math.max(1, b.h - 15)
+  p(x, y, w, fascia, t.wood)
+  p(x, y + fascia - 1, w, 1, t.woodDark)
+  y += fascia
+  row(t.woodHi)
+  row(t.woodTop)
+  row(t.wood)
+  row(t.woodDark)
+  // dentils
+  p(x, y, w, 3, t.woodDeep)
+  for (let k = Math.floor(x / 5) - 1; k * 5 < x + w; k++) {
+    p(k * 5, y, 3, 3, t.woodMid)
+    p(k * 5, y, 3, 1, t.woodTop)
+    p(k * 5 + 2, y + 1, 1, 2, t.woodDark)
+  }
+  y += 3
+  // egg and dart
+  p(x, y, w, 2, t.woodDeep)
+  for (let k = Math.floor(x / 4) - 1; k * 4 < x + w; k++) {
+    p(k * 4, y, 2, 1, t.woodTop)
+    p(k * 4, y + 1, 2, 1, t.wood)
+    p(k * 4 + 3, y, 1, 2, t.woodDark)
+  }
+  y += 2
+  row(t.woodHi)
+  row(t.woodDeep)
+  // the shadow it casts on the wall
+  p(x, y, w, 1, 'rgba(0,0,0,0.22)')
+  for (let i = x; i < x + w; i++) if (mod(i, 2) === 0) p(i, y + 1, 1, 1, 'rgba(0,0,0,0.18)')
+}
+
+/** A stencilled frieze below the crown moulding: a gold vine with palmettes on a deep band between gilt lines.
+ *  Its colours follow the room's wallpaper. */
+export function frieze(paint: Paint, pal: PixelPalette, b0: PropBox, night: boolean): void {
+  const b = ib(b0)
+  const p = clip(paint, b)
+  const t = tones(pal, night)
+  const { x, y, w, h } = b
+  // a deep oxblood band, a shade off the wallpaper
+  const band = mix(parse(t.wp), t.dark ? [40, 16, 20] : [112, 40, 38], t.dark ? 0.45 : 0.62)
+  p(x, y, w, h, hex(band))
+  p(x, y, w, 1, t.goldLo)
+  p(x, y + 1, w, 1, hex(mix(band, BLACK, 0.25)))
+  p(x, y + h - 1, w, 1, t.goldLo)
+  p(x, y + h - 2, w, 1, hex(mix(band, BLACK, 0.25)))
+  const mid = y + Math.floor(h / 2)
+  const amp = Math.max(1, Math.floor((h - 10) / 2))
+  const vine = (xx: number): number => mid + Math.round(amp * Math.sin((2 * Math.PI * xx) / 24))
+  runs(p, x, y + 2, w, h - 4, (xx, yy) => {
+    const v = vine(xx)
+    if (yy === v) return t.goldLo
+    // little leaves off the vine
+    const u = mod(xx, 6)
+    if (u === 3 && (yy === v - 1 || yy === v + 1) && mod(Math.floor(xx / 6), 2) === (yy < v ? 0 : 1)) return t.gold
+    return null
+  })
+  // palmettes: upright over each trough, hanging under each crest
+  const PALM = ['..X..', 'X.X.X', '.XXX.', '..X..']
+  for (let k = Math.floor(x / 24) - 1; k * 24 < x + w + 24; k++) {
+    for (const [ox, up] of [[18, true], [6, false]] as [number, boolean][]) {
+      const cxp = k * 24 + ox
+      const vy = vine(cxp)
+      PALM.forEach((r, i) => {
+        for (let j = 0; j < 5; j++) {
+          if (r[j] !== 'X') continue
+          const yy = up ? vy - 4 + i : vy + 4 - i
+          p(cxp - 2 + j, yy, 1, 1, i === 0 ? t.goldHi : t.gold)
+        }
+      })
+    }
+  }
+}
+
+/** A plain wooden picture rail, any width; paintings and charts hang from it. */
+export function pictureRail(paint: Paint, pal: PixelPalette, b0: PropBox): void {
+  const b = ib(b0)
+  const p = clip(paint, b)
+  const t = tones(pal)
+  p(b.x, b.y, b.w, 1, t.woodHi)
+  p(b.x, b.y + 1, b.w, 1, t.woodTop)
+  p(b.x, b.y + 2, b.w, Math.max(1, b.h - 4), t.wood)
+  p(b.x, b.y + b.h - 2, b.w, 1, t.woodDark)
+  p(b.x, b.y + b.h - 1, b.w, 1, 'rgba(0,0,0,0.2)')
+}
+
+/** A library pendant: a brass ceiling rose, a chain from the box's top (the ceiling) and a green enamel dome
+ *  shade at the bottom, lit from inside. Its warm pool falls PENDANT_SPILL beyond the box; strong at night and in a
+ *  dark theme. The box's height sets the chain's length. */
+export function pendantLamp(paint: Paint, pal: PixelPalette, b0: PropBox, night: boolean): void {
+  const b = ib(b0)
+  const t = tones(pal, night)
+  const p = paint
+  const cx = b.x + Math.floor(b.w / 2)
+  const shadeH = 11
+  const sy = b.y + b.h - shadeH - 1
+  const foot = b.y + b.h
+  if (t.lit) {
+    glow(p, cx, foot + 16, PENDANT_SPILL.side + b.w / 2, 34, 1, t.light)
+    glow(p, cx, foot + 4, 16, 14, 1, t.lightCore)
+  } else glow(p, cx, foot + 6, 18, 14, 1, t.light)
+  // ceiling rose and chain
+  p(cx - 4, b.y, 8, 1, t.brassLo)
+  p(cx - 3, b.y + 1, 6, 1, t.brass)
+  p(cx - 3, b.y + 1, 2, 1, t.brassHi)
+  p(cx - 1, b.y + 2, 2, 1, t.brassLo)
+  chain(paint, pal, cx, b.y + 3, sy - 3)
+  p(cx - 1, sy - 3, 2, 1, t.brassLo)
+  p(cx - 2, sy - 2, 4, 2, t.brass)
+  p(cx - 2, sy - 2, 1, 2, t.brassHi)
+  // the dome
+  const half = Math.floor(b.w / 2)
+  const green = t.k([44, 104, 76])
+  const greenHi = t.k([80, 150, 108])
+  const greenLo = t.k([28, 70, 52])
+  for (let i = 0; i < shadeH; i++) {
+    const f = i / (shadeH - 1)
+    const hw = Math.round(3 + (half - 3) * (1 - (1 - f) * (1 - f)))
+    const yy = sy + i
+    p(cx - hw, yy, hw * 2, 1, green)
+    p(cx - hw, yy, Math.max(1, Math.round(hw * 0.5)), 1, greenHi)
+    p(cx + hw - Math.max(1, Math.round(hw * 0.4)), yy, Math.max(1, Math.round(hw * 0.4)), 1, greenLo)
+    if (i > 1 && i < shadeH - 2) p(cx - hw + Math.max(1, Math.round(hw * 0.3)), yy, 1, 1, t.k([170, 220, 186]))
+  }
+  p(cx - half, foot - 2, half * 2, 1, t.brass)
+  p(cx - half, foot - 2, 3, 1, t.brassHi)
+  // the lit opening underneath
+  p(cx - half + 2, foot - 1, half * 2 - 4, 1, t.lit ? t.flameCore : t.shadeHi)
+  p(cx - 2, foot - 1, 4, 1, t.lit ? '#ffffff' : t.flameCore)
+}
+
+/** A room-scale wall sconce: a brass oval backplate, a curling arm, a small pleated shade lit from below. Its light
+ *  spills SCONCE_SPILL beyond the box; strong at night and in a dark theme. */
+export function wallSconce(paint: Paint, pal: PixelPalette, b0: PropBox, night: boolean): void {
+  const b = ib(b0)
+  const t = tones(pal, night)
+  const p = paint
+  const cx = b.x + Math.floor(b.w / 2)
+  const sh = 9
+  const shadeTop = b.y + 1
+  const lc = shadeTop + sh + 1
+  if (t.lit) {
+    glow(p, cx, lc, SCONCE_SPILL.side + b.w / 2, 20, 1, t.light)
+    glow(p, cx, lc, 10, 9, 1, t.lightCore)
+  } else glow(p, cx, lc, 10, 9, 1, t.light)
+  // shade
+  const top = Math.max(2, Math.floor(b.w / 2) - 5)
+  const bot = Math.floor(b.w / 2)
+  for (let i = 0; i < sh; i++) {
+    const hw = top + Math.round(((bot - top) * i) / (sh - 1))
+    for (let xx = cx - hw; xx < cx + hw; xx++) {
+      const k = xx - (cx - hw)
+      const c = k === 0 || xx === cx + hw - 1 || mod(xx - cx, 3) === 0 ? t.shadeLo : k <= 1 ? t.shadeHi : t.shade
+      p(xx, shadeTop + i, 1, 1, c)
+    }
+  }
+  p(cx - top, shadeTop - 1, top * 2, 1, t.brassLo)
+  p(cx - bot, shadeTop + sh - 1, bot * 2, 1, t.gold)
+  p(cx - bot + 2, shadeTop + sh, bot * 2 - 4, 1, t.lit ? t.flameCore : t.shadeLo)
+  // a short arm down to an oval brass backplate on the wall
+  const ay = shadeTop + sh + 1
+  p(cx - 1, ay, 2, 1, t.brassLo)
+  for (let i = 1; i < 4; i++) {
+    p(cx - 1, ay + i, 1, 1, t.brassHi)
+    p(cx, ay + i, 1, 1, t.brassLo)
+  }
+  const py = ay + 4
+  const widths = [2, 4, 6, 6, 6, 6, 6, 4, 2]
+  widths.forEach((ww, i) => {
+    if (py + i >= b.y + b.h) return
+    const l = cx - ww / 2
+    p(l, py + i, ww, 1, t.brass)
+    p(l, py + i, 1, 1, t.brassHi)
+    p(l + ww - 1, py + i, 1, 1, t.brassLo)
+  })
+  p(cx - 1, py + 4, 2, 1, t.brassLo)
+  p(cx - 1, py + 3, 1, 1, t.brassHi)
+}
+
+/** A framed scientific chart under a hook and wire: 0, a periodic table; 1, a star chart (variant % 2). */
+export function chart(paint: Paint, pal: PixelPalette, b0: PropBox, variant: number): void {
+  const b = ib(b0)
+  const t = tones(pal)
+  const p = clip(paint, b)
+  const { x, w } = b
+  const fy = b.y + 4
+  const fh = b.h - 4
+  const mx = x + Math.floor(w / 2)
+  p(mx - 1, b.y, 2, 1, t.brassLo)
+  for (let i = 0; i < 4; i++) {
+    p(mx - 2 - i * 3, b.y + 1 + i, 3, 1, t.woodDeep)
+    p(mx + i * 3, b.y + 1 + i, 3, 1, t.woodDeep)
+  }
+  // a slim dark frame and a cream mat
+  p(x, fy, w, fh, t.woodDeep)
+  p(x + 1, fy + 1, w - 2, fh - 2, t.woodDark)
+  p(x + 1, fy + 1, w - 2, 1, t.woodTop)
+  p(x + 2, fy + 2, w - 4, fh - 4, t.card)
+  const c = { x: x + 4, y: fy + 4, w: w - 8, h: fh - 8 }
+  if (mod(Math.round(variant), 2) === 0) periodicTable(clip(p, c), t, c, pal.ink)
+  else starChart(clip(p, c), t, c)
+  p(x + 2, fy + 2, w - 4, 1, 'rgba(0,0,0,0.12)')
+}
+
+function periodicTable(p: Paint, t: Tones, c: PropBox, ink: string): void {
+  const k = t.k
+  p(c.x, c.y, c.w, c.h, t.card)
+  // a title: a row of short dark strokes
+  const tw = 22
+  for (let i = 0; i < tw; i += 3) p(c.x + Math.floor((c.w - tw) / 2) + i, c.y + 1, 2, 1, ink)
+  const pitch = 3
+  const gx = c.x + Math.floor((c.w - 18 * pitch) / 2)
+  const gy = c.y + 4
+  const colour = (col: number, row: number): RGB => {
+    if (row === 1 && col === 1) return [196, 196, 196]
+    if (col === 1) return [214, 108, 96]
+    if (col === 2) return [228, 162, 96]
+    if (col <= 12) return [226, 202, 126]
+    if (col === 17) return [104, 176, 186]
+    if (col === 18) return [148, 138, 200]
+    return col - 12 > row - 1 ? [128, 186, 214] : [148, 196, 128]
+  }
+  for (let row = 1; row <= 7; row++)
+    for (let col = 1; col <= 18; col++) {
+      const there = row === 1 ? col === 1 || col === 18 : row <= 3 ? col <= 2 || col >= 13 : true
+      if (!there) continue
+      p(gx + (col - 1) * pitch, gy + (row - 1) * pitch, 2, 2, k(colour(col, row)))
+    }
+  // lanthanides and actinides
+  for (let r = 0; r < 2; r++)
+    for (let i = 0; i < 15; i++) p(gx + (i + 3) * pitch - 1, gy + 7 * pitch + 1 + r * pitch, 2, 2, k(r ? [204, 130, 160] : [228, 158, 186]))
+}
+
+function starChart(p: Paint, t: Tones, c: PropBox): void {
+  const k = t.k
+  p(c.x, c.y, c.w, c.h, k([24, 30, 62]))
+  const cx = c.x + c.w / 2
+  const cy = c.y + c.h / 2
+  const R = Math.min(c.w, c.h) / 2 - 1
+  // the planisphere: rings, hour lines, the ecliptic
+  runs(p, c.x, c.y, c.w, c.h, (xx, yy) => {
+    const dx = xx + 0.5 - cx
+    const dy = yy + 0.5 - cy
+    const d = Math.sqrt(dx * dx + dy * dy)
+    if (Math.abs(d - R) < 0.6) return k([200, 160, 80])
+    if (Math.abs(d - R * 0.55) < 0.5 && mod(xx + yy, 2) === 0) return k([70, 84, 140])
+    if (d < R && (Math.abs(dx) < 0.5 || Math.abs(dy) < 0.5) && mod(xx + yy, 2) === 0) return k([58, 70, 122])
+    return null
+  })
+  const star = (sx: number, sy: number, big = false): void => {
+    p(c.x + sx, c.y + sy, 1, 1, k([246, 236, 200]))
+    if (big) {
+      p(c.x + sx - 1, c.y + sy, 3, 1, k([246, 236, 200]))
+      p(c.x + sx, c.y + sy - 1, 1, 3, k([246, 236, 200]))
+    }
+  }
+  const line = (a: [number, number], z: [number, number]): void => {
+    const n = Math.max(Math.abs(z[0] - a[0]), Math.abs(z[1] - a[1]))
+    for (let i = 1; i < n; i++) if (i % 2 === 0) p(c.x + Math.round(a[0] + ((z[0] - a[0]) * i) / n), c.y + Math.round(a[1] + ((z[1] - a[1]) * i) / n), 1, 1, k([150, 130, 90]))
+  }
+  // a dipper and a hunter
+  const dip: [number, number][] = [[6, 8], [10, 7], [14, 8], [17, 10], [18, 14], [23, 14], [23, 10]]
+  for (let i = 0; i + 1 < dip.length; i++) line(dip[i], dip[i + 1])
+  line(dip[6], dip[3])
+  dip.forEach(([sx, sy], i) => star(sx, sy, i === 3))
+  const ori: [number, number][] = [[36, 20], [44, 19], [38, 25], [40, 25], [42, 25], [35, 31], [45, 30]]
+  line(ori[0], ori[2])
+  line(ori[1], ori[4])
+  line(ori[2], ori[5])
+  line(ori[4], ori[6])
+  ori.forEach(([sx, sy], i) => star(sx, sy, i === 0 || i === 6))
+  for (let i = 0; i < 26; i++) {
+    const sx = Math.floor(hash(i, 5) * c.w)
+    const sy = Math.floor(hash(i, 9) * c.h)
+    p(c.x + sx, c.y + sy, 1, 1, k([150, 156, 196]))
+  }
 }

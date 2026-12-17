@@ -194,6 +194,22 @@ class ShelfView {
 
     new ResizeObserver(() => this.invalidate('layout')).observe(this.scroller)
     window.addEventListener('resize', () => devicePixelRatio !== this.dpr && this.invalidate('layout'))
+    // Moving the window to a screen with another pixel ratio needn't resize it: watch the ratio itself, and
+    // re-arm for the new ratio after each change.
+    const watchRatio = (): void => {
+      matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener(
+        'change',
+        () => {
+          this.invalidate('layout')
+          watchRatio()
+    // Not every way the ratio changes fires that event (DevTools device emulation doesn't), so also check
+    // once a second while the shelves are shown: one comparison, nothing else.
+    setInterval(() => this.visible && devicePixelRatio !== this.dpr && this.invalidate('layout'), 1000)
+        },
+        { once: true }
+      )
+    }
+    watchRatio()
     this.scroller.addEventListener('scroll', () => {
       this.hideTip()
       this.viewDirty = true
@@ -540,7 +556,7 @@ class ShelfView {
       } else if (L.kind !== 'hall') {
         const cur = this.host.store.current
         const b = cur ? (L.books as BookBox[]).find((k) => k.item.key === cur.key) : null
-        if (b) f = L.kind === 'room' ? { x: b.x, y: b.y - LIFT, w: b.w, h: b.h + LIFT } : b
+        if (b) f = L.kind === 'room' ? { x: b.x, y: b.y - LIFT, w: b.w, h: b.h } : b
       }
       if (f) {
         const ring = (o: number, c: string): void => {

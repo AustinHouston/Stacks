@@ -5,7 +5,7 @@ import { StacksApi } from '../../shared/types'
 import { AppHost } from './contracts'
 import { mockApi } from './mock-api'
 import { Store, View } from './store'
-import { applyTheme } from './theme'
+import { applyTheme, SYSTEM, THEMES, themeChoice } from './theme'
 import { inspector, quickAdd, sidebar, table } from './table'
 import { shelf } from './shelf'
 import { peek, reader } from './reader'
@@ -15,7 +15,19 @@ const store = new Store(api)
 const plural = (n: number, w: string): string => `${n} ${w}${n === 1 ? '' : 's'}`
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T
 
+// Before the picker existed, the first run saved the system's theme as if chosen; start those over on System.
+if (!localStorage.getItem('stacks.themePicked')) localStorage.removeItem('stacks.theme')
 applyTheme(localStorage.getItem('stacks.theme') ?? undefined)
+// Theme picker in the status bar: System follows the system's light or dark setting.
+{
+  const pick = document.getElementById('theme-pick') as HTMLSelectElement
+  for (const name of [SYSTEM, ...THEMES.map((t) => t.name)]) pick.add(new Option(name === SYSTEM ? 'System theme' : name, name))
+  pick.value = themeChoice()
+  pick.onchange = () => {
+    localStorage.setItem('stacks.themePicked', '1')
+    applyTheme(pick.value)
+  }
+}
 
 let lastList: Exclude<View, 'reader'> = (localStorage.getItem('stacks.view') as 'table' | 'shelves') === 'shelves' ? 'shelves' : 'table'
 let statusTimer = 0

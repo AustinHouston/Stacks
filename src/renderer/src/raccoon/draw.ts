@@ -71,13 +71,13 @@ export function drawLook(paint: Paint, P: PixelPalette, L: Look, now = 0): void 
   if (L.rugLift) drawRugFlap(paint, L)
   if (L.night) {
     const lamp = L.props.find((p) => p.k === 'lamp' && p.on)
-    if (lamp) glowAt(paint, Math.round((lamp.x * 2 + L.x) / 3), lamp.y - 16, 'rgba(255,226,140,0.09)', [34, 24, 14])
+    if (lamp) glowAt(paint, Math.round((lamp.x * 2 + L.x) / 3), lamp.y - 22, 'rgba(255,226,140,0.09)', [46, 32, 18])
   }
   const { f, x, y } = figureFor(L)
   if (L.hang) {
     // the tail over the ledge, behind its back end
     const t = hangingTail(L.tail === 'hangSway')
-    const tx = L.face === 1 ? L.x - 24 : L.x + 12
+    const tx = L.face === 1 ? L.x - 32 : L.x + 16
     paintPixels(paint, t.px, t.w, t.h, tx, L.y - 2)
   }
   for (const e of L.fx) if (e.k === 'glow' || e.k === 'beam') drawFx(paint, P, e)
@@ -97,9 +97,9 @@ function drawRugFlap(paint: Paint, L: Look): void {
   // the runner's edge turned up beside it: its pale jute back, a red border, the fringe at the tip,
   // and nothing under it but dust
   const d = L.face
-  const x0 = L.x + d * 12
+  const x0 = L.x + d * 16
   const y = L.floorY + 3
-  const n = 15
+  const n = 20
   for (let i = 0; i <= n; i++) {
     const h = Math.round(i * 1.1)
     const x = x0 + d * i
@@ -132,15 +132,15 @@ function box(paint: Paint, x: number, y: number, w: number, h: number, c: string
 }
 
 /** A book lying flat: cover, a paper edge on the open side, a band on the spine. */
-function flatBook(paint: Paint, P: PixelPalette, x: number, y: number, w: number, c: string, flipped = false): void {
+function flatBook(paint: Paint, P: PixelPalette, x: number, y: number, w: number, c: string, flipped = false, h = 6): void {
   const paper = P.paper || '#f4ead2'
-  box(paint, x, y, w, 5, c)
+  box(paint, x, y, w, h, c)
   paint(x, y, w, 1, shade(c, 0.25))
-  paint(x, y + 4, w, 1, shade(c, -0.25))
-  const px = flipped ? x : x + w - 3
-  paint(px, y + 1, 3, 3, paper)
-  paint(px, y + 2, 3, 1, shade(paper, -0.15))
-  paint(flipped ? x + w - 4 : x + 2, y + 1, 1, 3, K.b)
+  paint(x, y + h - 1, w, 1, shade(c, -0.25))
+  const px = flipped ? x : x + w - 4
+  paint(px, y + 1, 4, h - 2, paper)
+  paint(px, y + Math.floor(h / 2), 4, 1, shade(paper, -0.15))
+  paint(flipped ? x + w - 5 : x + 2, y + 1, 2, h - 2, K.b)
 }
 
 function drawProp(paint: Paint, P: PixelPalette, p: Prop, L: Look, now: number): void {
@@ -153,24 +153,24 @@ function drawProp(paint: Paint, P: PixelPalette, p: Prop, L: Look, now: number):
       const rail = '#a8683c'
       const dark = '#5b3220'
       const hi = '#c98a54'
-      // two rails, rungs every 8 px, hooks at the top and little wheels
-      for (const rx of [p.x - 11, p.x + 8]) {
-        paint(rx - 1, top, 5, bot - top - 3, col(OUT))
-        paint(rx, top, 3, bot - top - 3, col(rail))
-        paint(rx, top, 1, bot - top - 3, col(hi))
-        paint(rx + 2, top, 1, bot - top - 3, col(dark))
+      // two rails, rungs every 10 px, hooks at the top and little wheels
+      for (const rx of [p.x - 15, p.x + 11]) {
+        paint(rx - 1, top, 6, bot - top - 4, col(OUT))
+        paint(rx, top, 4, bot - top - 4, col(rail))
+        paint(rx, top, 1, bot - top - 4, col(hi))
+        paint(rx + 3, top, 1, bot - top - 4, col(dark))
       }
-      for (let y = top + 6; y < bot - 6; y += 8) {
-        paint(p.x - 8, y - 1, 16, 4, col(OUT))
-        paint(p.x - 8, y, 16, 2, col(hi))
-        paint(p.x - 8, y + 1, 16, 1, col(rail))
+      for (let y = top + 8; y < bot - 8; y += 10) {
+        paint(p.x - 11, y - 1, 22, 5, col(OUT))
+        paint(p.x - 11, y, 22, 3, col(hi))
+        paint(p.x - 11, y + 2, 22, 1, col(rail))
       }
-      paint(p.x - 13, top - 3, 5, 3, col(OUT))
-      paint(p.x + 8, top - 3, 5, 3, col(OUT))
-      for (const wx of [p.x - 12, p.x + 7]) {
-        paint(wx, bot - 5, 5, 5, col(OUT))
-        paint(wx + 1, bot - 4, 3, 3, col('#83769c'))
-        paint(wx + 2, bot - 3, 1, 1, col('#c2c3c7'))
+      paint(p.x - 17, top - 4, 6, 4, col(OUT))
+      paint(p.x + 11, top - 4, 6, 4, col(OUT))
+      for (const wx of [p.x - 16, p.x + 10]) {
+        paint(wx, bot - 6, 6, 6, col(OUT))
+        paint(wx + 1, bot - 5, 4, 4, col('#83769c'))
+        paint(wx + 2, bot - 4, 1, 1, col('#c2c3c7'))
       }
       break
     }
@@ -179,40 +179,45 @@ function drawProp(paint: Paint, P: PixelPalette, p: Prop, L: Look, now: number):
       paint(p.x, p.y, p.w ?? 4, 2, shade(P.shadow, -0.3))
       break
     case 'flatBook':
-      flatBook(paint, P, p.x, p.y, p.w ?? 16, p.color ?? '#7c3632')
+      if (p.clip === undefined || p.y < p.clip) flatBook(paint, P, p.x, p.y, p.w ?? 22, p.color ?? '#7c3632', false, Math.min(p.h ?? 6, p.clip === undefined ? 99 : p.clip - p.y))
       break
     case 'spine': {
       // a book standing upside down where it doesn't belong
       const c = p.color ?? '#7c3632'
-      const w = p.w ?? 6
-      const h = p.h ?? 20
+      const w = p.w ?? 7
+      const full = p.h ?? 22
+      // into a crate: only what's above the rim shows
+      const h = p.clip === undefined ? full : Math.min(full, p.clip - p.y)
+      if (h <= 0) break
       box(paint, p.x, p.y, w, h, c)
-      paint(p.x, p.y + h - 6, w, 2, K.b)
-      paint(p.x, p.y + 4, w, 1, shade(c, 0.3))
+      paint(p.x, p.y, w, 1, shade(c, 0.3))
+      if (full - 7 < h) paint(p.x, p.y + full - 7, w, 2, K.b)
+      paint(p.x, p.y + 4, w, 2, K.b)
+      paint(p.x + w - 1, p.y, 1, h, shade(c, -0.3))
       break
     }
     case 'basin': {
       // a tin basin: rim, soapy water, two little feet
       const x = p.x
-      const y = p.y - 12
-      paint(x - 1, y - 1, 28, 3, OUT)
-      paint(x + 1, y + 1, 24, 10, OUT)
-      paint(x + 2, y + 1, 22, 9, '#aeb4c2')
-      paint(x + 2, y + 1, 22, 2, '#29adff')
-      paint(x + 2, y + 1, 22, 1, '#c2e6ff')
-      paint(x, y, 26, 1, '#e2e6ee')
-      paint(x + 3, y + 5, 20, 1, '#8d93a3')
-      paint(x + 4, y + 10, 4, 2, OUT)
-      paint(x + 18, y + 10, 4, 2, OUT)
-      for (const [sx, sy] of [[5, -1], [9, -2], [14, -1], [19, -2]]) paint(x + sx, y + sy, 2, 2, '#ffffff')
+      const y = p.y - 16
+      paint(x - 1, y - 1, 36, 4, OUT)
+      paint(x + 1, y + 1, 32, 13, OUT)
+      paint(x + 2, y + 1, 30, 12, '#aeb4c2')
+      paint(x + 2, y + 1, 30, 3, '#29adff')
+      paint(x + 2, y + 1, 30, 1, '#c2e6ff')
+      paint(x, y, 34, 1, '#e2e6ee')
+      paint(x + 3, y + 7, 28, 1, '#8d93a3')
+      paint(x + 5, y + 13, 5, 3, OUT)
+      paint(x + 24, y + 13, 5, 3, OUT)
+      for (const [sx, sy] of [[6, -2], [11, -3], [18, -2], [25, -3]]) paint(x + sx, y + sy, 3, 3, '#ffffff')
       break
     }
     case 'tower': {
       const cs = p.colors ?? []
       cs.forEach((c, i) => {
-        const w = 22 - (i % 2) * 2
+        const w = 30 - (i % 2) * 3
         const off = i >= 2 ? Math.round(((p.lean ?? 0) * (i - 1)) / 2) : 0
-        flatBook(paint, P, p.x - 11 + (i % 2) + off, p.y - 6 * (i + 1), w, c, i % 2 === 1)
+        flatBook(paint, P, p.x - 15 + (i % 2) * 2 + off, p.y - 8 * (i + 1), w, c, i % 2 === 1, 7)
       })
       break
     }
@@ -222,16 +227,16 @@ function drawProp(paint: Paint, P: PixelPalette, p: Prop, L: Look, now: number):
       const f = p.face ?? 1
       cs.forEach((c, i) => {
         if (i < gone) return
-        const bx = p.x - 10 + f * (i * 9 - 4) + (i % 2 ? -4 : 2)
-        const by = p.y - 6 - (i === 2 ? 4 : 0) - (i === 4 ? 3 : 0)
-        flatBook(paint, P, bx, by, 18, c, i % 2 === 0)
+        const bx = p.x - 13 + f * (i * 12 - 5) + (i % 2 ? -5 : 3)
+        const by = p.y - 8 - (i === 2 ? 5 : 0) - (i === 4 ? 4 : 0)
+        flatBook(paint, P, bx, by, 25, c, i % 2 === 0, 7)
       })
       break
     }
     case 'pile': {
       // books dropped in a heap
       const cs = p.colors ?? []
-      cs.forEach((c, i) => flatBook(paint, P, p.x - 9 + ((i * 7) % 9) - 4, p.y - 6 - i * 5, 18, c, i % 2 === 1))
+      cs.forEach((c, i) => flatBook(paint, P, p.x - 12 + ((i * 9) % 12) - 5, p.y - 8 - i * 7, 24, c, i % 2 === 1, 7))
       break
     }
     case 'lamp': {
@@ -239,14 +244,14 @@ function drawProp(paint: Paint, P: PixelPalette, p: Prop, L: Look, now: number):
       const x = p.x
       const y = p.y
       const lit = !!p.on
-      box(paint, x - 7, y - 3, 14, 3, '#5f574f')
-      paint(x - 1, y - 18, 3, 15, OUT)
-      paint(x, y - 18, 1, 15, '#c2a05a')
-      paint(x - 9, y - 25, 18, 7, OUT)
-      paint(x - 8, y - 24, 16, 5, '#1f7a4a')
-      paint(x - 8, y - 24, 16, 1, '#3aa86a')
-      paint(x - 7, y - 19, 14, 1, lit ? '#fff1a8' : '#8a8a72')
-      if (lit) for (let i = 0; i < 6; i++) paint(x - 7 - i * 2, y - 18 + i * 3, 15 + i * 4, 3, 'rgba(255,236,160,0.10)')
+      box(paint, x - 9, y - 4, 18, 4, '#5f574f')
+      paint(x - 1, y - 24, 4, 20, OUT)
+      paint(x, y - 24, 2, 20, '#c2a05a')
+      paint(x - 12, y - 33, 24, 9, OUT)
+      paint(x - 11, y - 32, 22, 7, '#1f7a4a')
+      paint(x - 11, y - 32, 22, 2, '#3aa86a')
+      paint(x - 10, y - 25, 20, 1, lit ? '#fff1a8' : '#8a8a72')
+      if (lit) for (let i = 0; i < 7; i++) paint(x - 10 - i * 3, y - 24 + i * 3, 21 + i * 6, 3, 'rgba(255,236,160,0.10)')
       break
     }
     case 'robot': {
@@ -268,7 +273,7 @@ function drawProp(paint: Paint, P: PixelPalette, p: Prop, L: Look, now: number):
       break
     }
     case 'card':
-      drawCard(paint, P, p.x, p.y - 4, !!p.on, true)
+      drawCard(paint, P, p.x, p.y - 5, !!p.on, true)
       break
     case 'keys':
       paint(p.x - 2, p.y - 6, 5, 1, K.y)
@@ -346,16 +351,16 @@ function drawProp(paint: Paint, P: PixelPalette, p: Prop, L: Look, now: number):
 
 function drawCard(paint: Paint, P: PixelPalette, x: number, y: number, stamped: boolean, flat = false): void {
   const paper = P.paper || '#f4ead2'
-  const w = 14
-  const h = flat ? 4 : 10
+  const w = 18
+  const h = flat ? 5 : 13
   box(paint, x, y, w, h, paper)
-  paint(x, y, w, 1, '#e0303a')
-  if (!flat) for (const r of [3, 5, 7]) paint(x + 2, y + r, w - 4 - (r === 7 ? 4 : 0), 1, '#8fb3d9')
+  paint(x, y, w, 2, '#e0303a')
+  if (!flat) for (const r of [4, 7, 10]) paint(x + 2, y + r, w - 4 - (r === 10 ? 5 : 0), 1, '#8fb3d9')
   if (stamped) {
-    const sy = flat ? y + 1 : y + 3
-    paint(x + 4, sy, 6, flat ? 3 : 5, '#e0303a')
-    paint(x + 5, sy + 1, 4, flat ? 1 : 3, paper)
-    paint(x + 6, sy + 1, 2, flat ? 1 : 3, '#e0303a')
+    const sy = flat ? y + 1 : y + 4
+    paint(x + 5, sy, 8, flat ? 3 : 7, '#e0303a')
+    paint(x + 6, sy + 1, 6, flat ? 1 : 5, paper)
+    paint(x + 8, sy + 1, 2, flat ? 1 : 5, '#e0303a')
   }
 }
 
@@ -365,7 +370,7 @@ export function drawHeld(paint: Paint, P: PixelPalette, h: Held, f: Figure, fx: 
   const anchor = (w: '1' | '2' | 'chest'): [number, number] => {
     if (w === 'chest' && a1 && a2) return [fx + Math.round((a1[0] + a2[0]) / 2), fy + Math.round((a1[1] + a2[1]) / 2)]
     const a = w === '1' ? a1 ?? a2 : a2 ?? a1
-    return a ? [fx + a[0], fy + a[1]] : [L.x, L.y - 20]
+    return a ? [fx + a[0], fy + a[1]] : [L.x, L.y - 27]
   }
   const [ax, ay] = anchor(h.at)
   if (L.clip !== null && ay >= L.clip) return
@@ -376,106 +381,108 @@ export function drawHeld(paint: Paint, P: PixelPalette, h: Held, f: Figure, fx: 
       const c = h.color ?? '#7c3632'
       if (h.open) {
         // held open toward its nose: you see the covers, a crease, the page edges along the top
-        const w = 20
-        const bh = 15
-        const x = ax - 10
-        const y = ay - 9
+        const w = 26
+        const bh = 20
+        const x = ax - 13
+        const y = ay - 12
         box(paint, x, y, w, bh, c)
         paint(x, y, w, 2, paper)
-        paint(x, y + 1, w, 1, shade(paper, -0.18))
-        paint(x + 9, y, 2, bh, shade(c, -0.35))
-        paint(x, y + 2, w, 1, shade(c, 0.25))
+        paint(x, y + 2, w, 1, shade(paper, -0.18))
+        paint(x + 12, y, 2, bh, shade(c, -0.35))
+        paint(x, y + 3, w, 1, shade(c, 0.25))
         // the title plate on the front cover, the right way up or not
-        const tx = d === 1 ? x + 12 : x + 2
+        const tx = d === 1 ? x + 16 : x + 2
         if (!h.flip) {
-          paint(tx, y + 4, 6, 4, K.b)
-          paint(tx + 1, y + 5, 4, 1, shade(c, -0.3))
-          paint(tx + 1, y + 6, 2, 1, shade(c, -0.3))
+          paint(tx, y + 6, 8, 5, K.b)
+          paint(tx + 1, y + 7, 6, 1, shade(c, -0.3))
+          paint(tx + 1, y + 9, 3, 1, shade(c, -0.3))
         } else {
-          paint(tx, y + bh - 6, 6, 4, K.b)
-          paint(tx + 1, y + bh - 4, 4, 1, shade(c, -0.3))
-          paint(tx + 3, y + bh - 5, 2, 1, shade(c, -0.3))
+          paint(tx, y + bh - 8, 8, 5, K.b)
+          paint(tx + 1, y + bh - 5, 6, 1, shade(c, -0.3))
+          paint(tx + 4, y + bh - 7, 3, 1, shade(c, -0.3))
         }
       } else {
         // closed, upright, spine out; a shelf book keeps something of its proportions
-        const w = h.w ? Math.max(6, Math.min(12, Math.round(h.w * 0.6))) : 10
-        const bh = h.h ? Math.max(14, Math.min(28, Math.round(h.h * 0.5))) : 15
+        const w = h.w ? Math.max(8, Math.min(16, Math.round(h.w * 0.6))) : 13
+        const bh = h.h ? Math.max(18, Math.min(36, Math.round(h.h * 0.5))) : 20
         const x = ax - Math.floor(w / 2)
         const y = ay - Math.round(bh * 0.6)
         box(paint, x, y, w, bh, c)
         paint(x, y, w, 1, shade(c, 0.3))
-        paint(x, y + 3, w, 1, K.b)
-        paint(x, y + bh - 4, w, 1, K.b)
+        paint(x, y + 3, w, 2, K.b)
+        paint(x, y + bh - 5, w, 2, K.b)
         paint(d === 1 ? x + w - 1 : x, y, 1, bh, shade(c, -0.3))
         if (h.flip) paint(x + 1, y + bh - 3, w - 2, 1, paper)
         if (h.stamped) {
-          paint(x - 2, y + Math.round(bh / 2) - 2, w + 4, 5, OUT)
-          paint(x - 1, y + Math.round(bh / 2) - 1, w + 2, 3, '#e0303a')
+          paint(x - 3, y + Math.round(bh / 2) - 3, w + 6, 7, OUT)
+          paint(x - 2, y + Math.round(bh / 2) - 2, w + 4, 5, '#e0303a')
+          paint(x, y + Math.round(bh / 2), w, 1, shade('#e0303a', 0.4))
         }
       }
       break
     }
     case 'card':
-      drawCard(paint, P, ax - 7, ay - 10, !!h.stamped)
+      drawCard(paint, P, ax - 9, ay - 13, !!h.stamped)
       break
     case 'stamp': {
       // a wooden handle with a knob, red rubber underneath
-      paint(ax - 2, ay - 8, 5, 4, OUT)
-      paint(ax - 1, ay - 7, 3, 2, '#c58a52')
-      paint(ax - 1, ay - 5, 3, 5, OUT)
-      paint(ax, ay - 5, 1, 5, '#9a5b34')
-      paint(ax - 4, ay + 1, 9, 5, OUT)
-      paint(ax - 3, ay + 2, 7, 2, '#9a5b34')
-      paint(ax - 3, ay + 4, 7, 1, '#e0303a')
+      paint(ax - 3, ay - 11, 7, 5, OUT)
+      paint(ax - 2, ay - 10, 5, 3, '#c58a52')
+      paint(ax - 1, ay - 7, 3, 8, OUT)
+      paint(ax, ay - 7, 1, 8, '#9a5b34')
+      paint(ax - 6, ay + 1, 13, 7, OUT)
+      paint(ax - 5, ay + 2, 11, 3, '#9a5b34')
+      paint(ax - 5, ay + 2, 11, 1, '#c58a52')
+      paint(ax - 5, ay + 5, 11, 2, '#e0303a')
       break
     }
     case 'hammer': {
       const up = L.body === 'reach' || L.body === 'armsUp'
       if (up) {
-        paint(ax - 1, ay - 12, 3, 12, OUT)
-        paint(ax, ay - 12, 1, 12, '#9a5b34')
-        paint(ax - 4, ay - 16, 9, 6, OUT)
-        paint(ax - 3, ay - 15, 7, 4, '#6f6878')
-        paint(ax - 3, ay - 15, 7, 1, '#c2c3c7')
+        paint(ax - 1, ay - 16, 4, 16, OUT)
+        paint(ax, ay - 16, 2, 16, '#9a5b34')
+        paint(ax - 6, ay - 22, 13, 8, OUT)
+        paint(ax - 5, ay - 21, 11, 6, '#6f6878')
+        paint(ax - 5, ay - 21, 11, 1, '#c2c3c7')
       } else {
-        paint(d === 1 ? ax : ax - 11, ay - 1, 12, 3, OUT)
-        paint(d === 1 ? ax : ax - 11, ay, 12, 1, '#9a5b34')
-        const hx = d === 1 ? ax + 10 : ax - 14
-        paint(hx - 1, ay - 4, 6, 9, OUT)
-        paint(hx, ay - 3, 4, 7, '#6f6878')
-        paint(hx, ay - 3, 1, 7, '#c2c3c7')
+        paint(d === 1 ? ax : ax - 15, ay - 1, 16, 4, OUT)
+        paint(d === 1 ? ax : ax - 15, ay, 16, 2, '#9a5b34')
+        const hx = d === 1 ? ax + 14 : ax - 19
+        paint(hx - 1, ay - 6, 7, 13, OUT)
+        paint(hx, ay - 5, 5, 11, '#6f6878')
+        paint(hx, ay - 5, 1, 11, '#c2c3c7')
       }
       break
     }
     case 'duster': {
       const up = L.body === 'reach'
-      const hx = up ? ax : ax + d * 8
-      const hy = up ? ay - 12 : ay - 5
+      const hx = up ? ax : ax + d * 11
+      const hy = up ? ay - 16 : ay - 7
       if (up) {
-        paint(ax - 1, ay - 9, 3, 9, OUT)
-        paint(ax, ay - 9, 1, 9, '#9a5b34')
+        paint(ax - 1, ay - 12, 4, 12, OUT)
+        paint(ax, ay - 12, 2, 12, '#9a5b34')
       } else {
-        paint(d === 1 ? ax : ax - 8, ay - 3, 9, 3, OUT)
-        paint(d === 1 ? ax : ax - 8, ay - 2, 9, 1, '#9a5b34')
+        paint(d === 1 ? ax : ax - 11, ay - 3, 12, 4, OUT)
+        paint(d === 1 ? ax : ax - 11, ay - 2, 12, 2, '#9a5b34')
       }
-      const puffs = [[0, 0, 4], [-3, -2, 3], [3, -2, 3], [0, -5, 3]] as const
+      const puffs = [[0, 0, 5], [-4, -3, 4], [4, -3, 4], [0, -7, 4]] as const
       for (const [dx, dy, r] of puffs) paint(hx + dx - r, hy + dy - r + 1, r * 2, r * 2 - 2, OUT)
       for (const [dx, dy, r] of puffs) paint(hx + dx - r + 1, hy + dy - r + 2, r * 2 - 2, r * 2 - 4, '#ff77a8')
-      paint(hx - 2, hy - 6, 2, 2, '#ffccdd')
+      paint(hx - 3, hy - 8, 2, 2, '#ffccdd')
       break
     }
     case 'flashlight': {
-      paint(ax - 2, ay - 3, 5, 10, OUT)
-      paint(ax - 1, ay - 2, 3, 8, '#5f6b85')
-      paint(ax - 1, ay - 2, 1, 8, '#83769c')
-      paint(ax - 3, ay - 5, 7, 3, OUT)
-      paint(ax - 2, ay - 4, 5, 1, h.open ? '#fff1a8' : '#c2c3c7')
+      paint(ax - 3, ay - 4, 7, 14, OUT)
+      paint(ax - 2, ay - 3, 5, 12, '#5f6b85')
+      paint(ax - 2, ay - 3, 1, 12, '#83769c')
+      paint(ax - 4, ay - 7, 9, 4, OUT)
+      paint(ax - 3, ay - 6, 7, 2, h.open ? '#fff1a8' : '#c2c3c7')
       break
     }
     case 'broom': {
       // a long handle through both paws, the bristles on the floor in front
-      const top: [number, number] = [ax - d * 9, ay - 14]
-      const foot: [number, number] = [ax + d * 13, L.y - 6]
+      const top: [number, number] = [ax - d * 12, ay - 19]
+      const foot: [number, number] = [ax + d * 17, L.y - 8]
       const n = Math.max(Math.abs(foot[0] - top[0]), Math.abs(foot[1] - top[1]))
       const at = (k: number): [number, number] => [Math.round(top[0] + ((foot[0] - top[0]) * k) / n), Math.round(top[1] + ((foot[1] - top[1]) * k) / n)]
       for (let k = 0; k <= n; k++) {
@@ -486,11 +493,11 @@ export function drawHeld(paint: Paint, P: PixelPalette, h: Held, f: Figure, fx: 
         const [x, y] = at(k)
         paint(x, y, 1, 1, '#b07a44')
       }
-      const bx = foot[0] - 5
-      paint(bx - 1, L.y - 8, 13, 9, OUT)
-      paint(bx, L.y - 7, 11, 7, '#e0b860')
-      paint(bx, L.y - 7, 11, 2, '#a5781c')
-      for (let i = 1; i < 11; i += 2) paint(bx + i, L.y - 4, 1, 4, '#c69a40')
+      const bx = foot[0] - 7
+      paint(bx - 1, L.y - 11, 17, 12, OUT)
+      paint(bx, L.y - 10, 15, 10, '#e0b860')
+      paint(bx, L.y - 10, 15, 3, '#a5781c')
+      for (let i = 1; i < 15; i += 2) paint(bx + i, L.y - 6, 1, 6, '#c69a40')
       break
     }
   }
@@ -547,7 +554,7 @@ function drawFx(paint: Paint, P: PixelPalette, e: Fx): void {
       // dizzy: three little stars circling its head
       for (let i = 0; i < 3; i++) {
         const a = (n * 0.9 + (i * Math.PI * 2) / 3) % (Math.PI * 2)
-        sparkle(paint, Math.round(e.x + Math.cos(a) * 14), Math.round(e.y + Math.sin(a) * 4), i + n, false)
+        sparkle(paint, Math.round(e.x + Math.cos(a) * 18), Math.round(e.y + Math.sin(a) * 5), i + n, false)
       }
       break
     }
@@ -589,12 +596,12 @@ function drawFx(paint: Paint, P: PixelPalette, e: Fx): void {
       break
     }
     case 'glow':
-      glowAt(paint, e.x, e.y, 'rgba(255,236,160,0.14)', [24, 16])
+      glowAt(paint, e.x, e.y, 'rgba(255,236,160,0.14)', [32, 21])
       break
     case 'beam':
       // a flashlight beam up into the dark
-      for (let i = 0; i < 28; i++) {
-        const w = 2 + Math.round(i * 0.5)
+      for (let i = 0; i < 40; i++) {
+        const w = 2 + Math.round(i * 0.55)
         paint(e.x - w, e.y - i, w * 2 + 1, 1, `rgba(255,240,170,${(0.22 - i * 0.006).toFixed(3)})`)
       }
       break

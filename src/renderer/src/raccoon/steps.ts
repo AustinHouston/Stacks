@@ -30,6 +30,8 @@ export interface Prop {
   face?: 1 | -1
   n?: number
   alpha?: number
+  /** rows at or below this y are hidden (a book dropping into a crate) */
+  clip?: number
 }
 
 /** Marks drawn over everything: Zzz, sparkles, dust, speech dots, words. */
@@ -106,10 +108,10 @@ export function ownFloor(g: StageGeometry): StageGeometry {
   if (tops.length) {
     let lo = tops[0].y
     for (const t of tops) {
-      if (lo - t.y > 140) break
+      if (lo - t.y > 190) break
       lo = Math.min(lo, t.y)
     }
-    ceiling = lo - 60
+    ceiling = lo - 80
   }
   const keep = (y: number): boolean => y <= g.floorY && y >= ceiling
   return {
@@ -124,13 +126,15 @@ export function ownFloor(g: StageGeometry): StageGeometry {
 }
 
 
-export const HALF = 14 // half the figure's width
-export const TALL = 48 // ears to toes
-export const REACH_UP = 45 // a raised front paw is this far above the feet
-export const PAW_X = 13 // and this far in front
-export const FWD = 21 // a paw held straight out is this far in front, and this far up
-export const WALK = 30 // an amble, px/s
-export const HURRY = 60
+/** The rig's scale against the first, smaller drawing: offsets written for that are z()'d. */
+export const z = (n: number): number => Math.round((n * 4) / 3)
+export const HALF = 19 // half the figure's width
+export const TALL = 64 // ears to toes: as tall as a book
+export const REACH_UP = 60 // a raised front paw is this far above the feet
+export const PAW_X = 17 // and this far in front
+export const FWD = 28 // a paw held straight out is this far in front, and this far up
+export const WALK = 38 // an amble, px/s
+export const HURRY = 76
 
 export function clampX(g: StageGeometry, x: number): number {
   if (g.width < HALF * 2) return Math.round(g.width / 2)
@@ -141,7 +145,7 @@ export function clampX(g: StageGeometry, x: number): number {
 export function surfaceAt(g: StageGeometry, x: number, y: number): [number, number] {
   if (y === g.floorY) return [HALF, Math.max(HALF, g.width - HALF)]
   for (const p of [...g.planks, ...g.bookcaseTops]) {
-    if (p.y === y && x >= p.x0 - 1 && x <= p.x1 + 1) return [Math.min(p.x1, p.x0 + 10), Math.max(p.x0, p.x1 - 10)]
+    if (p.y === y && x >= p.x0 - 1 && x <= p.x1 + 1) return [Math.min(p.x1, p.x0 + 13), Math.max(p.x0, p.x1 - 13)]
   }
   return [x, x]
 }
@@ -218,7 +222,7 @@ export function walk(target: Num, speed = WALK, opts: { carry?: boolean; keepFac
       c.s.y = Math.round(lerp(y0, y1, u))
       // legs keep pace with the distance covered, a frame every few pixels
       const moved = Math.max(Math.abs(c.s.x - x0), Math.abs(c.s.y - y0))
-      const f = Math.floor(moved / 5) % 4
+      const f = Math.floor(moved / 7) % 4
       const moving = x0 !== x1 || y0 !== y1
       if (opts.carry) c.s.body = 'carry'
       else c.s.body = moving ? ['walk1', 'walk2', 'walk3', 'walk2'][f] : 'stand'
@@ -235,7 +239,7 @@ export function walk(target: Num, speed = WALK, opts: { carry?: boolean; keepFac
 }
 
 /** A hop in an arc to (x, y). */
-export function hop(tx: Num, ty: Num, h = 12): Step {
+export function hop(tx: Num, ty: Num, h = 16): Step {
   let x0 = 0
   let y0 = 0
   let x1 = 0
@@ -270,7 +274,7 @@ export function ladderOf(c: Ctx): Prop | undefined {
 }
 
 /** Climb the ladder (which must be at the raccoon's x) to feet height y. */
-export function climb(ty: Num, speed = 40): Step {
+export function climb(ty: Num, speed = 50): Step {
   let y0 = 0
   let y1 = 0
   return {
@@ -299,11 +303,11 @@ export function ladderIn(lx: Num, top: Num): Step[] {
     later((c) => {
       x = clampX(c.g, val(lx, c))
       side = c.s.x <= x ? -1 : 1 // the side the raccoon stands on
-      if (x + side * 22 < HALF || x + side * 22 > c.g.width - HALF) side = side === 1 ? -1 : 1
-      from = clampX(c.g, x - side * 44)
+      if (x + side * 29 < HALF || x + side * 29 > c.g.width - HALF) side = side === 1 ? -1 : 1
+      from = clampX(c.g, x - side * 58)
       const lad = ladderOf(c)
       if (lad && Math.abs(lad.x - x) <= 1) return []
-      return [walk(x + side * 22)]
+      return [walk(x + side * 29)]
     }),
     {
       ms: 800,
@@ -322,7 +326,7 @@ export function ladderIn(lx: Num, top: Num): Step[] {
         lad.alpha = Math.min(1, u * 2.5)
       }
     },
-    walk(() => x, 24, { keepFace: true })
+    walk(() => x, 32, { keepFace: true })
   ]
 }
 
@@ -336,13 +340,13 @@ export function ladderOut(): Step {
       const lad = ladderOf(c)
       x0 = lad?.x ?? 0
       dir = c.s.x <= x0 ? 1 : -1
-      if (x0 + dir * 44 > c.g.width - HALF || x0 + dir * 44 < HALF) dir = -dir
+      if (x0 + dir * 58 > c.g.width - HALF || x0 + dir * 58 < HALF) dir = -dir
       c.s.body = 'stand'
     },
     at: (c, _t, u) => {
       const lad = ladderOf(c)
       if (!lad) return
-      lad.x = Math.round(x0 + dir * 44 * ease(u))
+      lad.x = Math.round(x0 + dir * 58 * ease(u))
       lad.alpha = 1 - u
       if (u >= 1) c.s.props = c.s.props.filter((p) => p.k !== 'ladder')
     }
@@ -356,7 +360,7 @@ export function goTo(tx: Num, ty: Num, speed = WALK): Step {
     const y = Math.min(c.g.floorY, Math.round(val(ty, c)))
     const lad = ladderOf(c)
     if (lad && c.s.clip === null && Math.abs(lad.x - x) <= 1 && Math.abs(c.s.x - x) <= 1 && c.s.y !== c.g.floorY) {
-      return [climb(y, speed > WALK ? 64 : 40)] // already on the ladder here
+      return [climb(y, speed > WALK ? 80 : 50)] // already on the ladder here
     }
     const [a, b] = surfaceAt(c.g, c.s.x, c.s.y)
     if (c.s.y === y && c.s.clip === null && x >= a && x <= b) return [walk(x, speed)]
@@ -364,8 +368,8 @@ export function goTo(tx: Num, ty: Num, speed = WALK): Step {
     const [ta, tb] = surfaceAt(c.g, x, y)
     const real = y === c.g.floorY || tb > ta || c.g.planks.concat(c.g.bookcaseTops).some((p) => p.y === y && x >= p.x0 && x <= p.x1)
     if (y === c.g.floorY) steps.push(walk(x, speed))
-    else if (real && c.g.floorY - y <= 36) steps.push(walk(x - 24 * (c.s.x <= x ? 1 : -1), speed), hop(x, y, 10))
-    else steps.push(...ladderIn(x, y - 28), climb(y, speed > WALK ? 64 : 40))
+    else if (real && c.g.floorY - y <= 48) steps.push(walk(x - 32 * (c.s.x <= x ? 1 : -1), speed), hop(x, y, 13))
+    else steps.push(...ladderIn(x, y - 37), climb(y, speed > WALK ? 80 : 50))
     return steps
   })
 }
@@ -378,21 +382,21 @@ export function getDown(): Step {
     if (s.clip !== null) {
       const cart = g.cart
       const out = cart ? (cart.x + cart.w + HALF + 4 <= g.width - HALF ? cart.x + cart.w + HALF + 4 : cart.x - HALF - 4) : s.x
-      return [now((c2) => (c2.s.clip = null)), hop(out, g.floorY, 14)]
+      return [now((c2) => (c2.s.clip = null)), hop(out, g.floorY, 18)]
     }
     if (s.y === g.floorY) return []
     const lad = ladderOf(c)
     if (lad) {
       const [a, b] = surfaceAt(g, s.x, s.y)
-      if (lad.x >= a - 1 && lad.x <= b + 1) return [walk(lad.x, 24), climb(g.floorY), ladderOut()]
+      if (lad.x >= a - 1 && lad.x <= b + 1) return [walk(lad.x, 32), climb(g.floorY), ladderOut()]
     }
-    if (g.floorY - s.y <= 40) {
+    if (g.floorY - s.y <= 53) {
       const dir = s.face
-      let x = s.x + dir * 22
-      if (x < HALF || x > g.width - HALF) x = s.x - dir * 22
-      return [hop(x, g.floorY, 8)]
+      let x = s.x + dir * 29
+      if (x < HALF || x > g.width - HALF) x = s.x - dir * 29
+      return [hop(x, g.floorY, 11)]
     }
-    return [...ladderIn(s.x, s.y - 28).slice(1), climb(g.floorY), ladderOut()]
+    return [...ladderIn(s.x, s.y - 37).slice(1), climb(g.floorY), ladderOut()]
   })
 }
 
@@ -410,10 +414,11 @@ export function reachSpot(c: Ctx, bx: number, by: number, up: boolean): { x: num
   if (g.floorY - by <= REACH_UP + 3) return { x: clampX(g, x), y: g.floorY, face }
   const lift = up ? REACH_UP : FWD
   const y = Math.min(g.floorY, Math.round(by + lift))
-  if (g.floorY - y <= 8) return { x: clampX(g, x), y: g.floorY, face }
-  // stand on a plank or bookcase top if there's one just under its feet
+  if (g.floorY - y <= 10) return { x: clampX(g, x), y: g.floorY, face }
+  // stand on a bookcase top if there's one just under its feet; never on a plank, among the books: from a
+  // plank's height it works off the ladder instead
   const cx = clampX(g, x)
-  const under = [...g.planks, ...g.bookcaseTops].filter((p) => cx >= p.x0 + 8 && cx <= p.x1 - 8 && p.y >= y - 6 && p.y <= y + 20)
+  const under = g.bookcaseTops.filter((p) => cx >= p.x0 + 10 && cx <= p.x1 - 10 && p.y >= y - 8 && p.y <= y + 27)
   if (under.length) return { x: cx, y: under.reduce((a, b) => (Math.abs(a.y - y) <= Math.abs(b.y - y) ? a : b)).y, face }
   return { x: cx, y, face }
 }
@@ -460,3 +465,23 @@ export function aisles(g: StageGeometry): number[] {
   }
   return out.filter((x) => x >= HALF && x <= g.width - HALF)
 }
+
+/** Would it hide book spines (a low plank's books) or a crate's label, standing on the floor at x? */
+export function coversBooks(g: StageGeometry, x: number): boolean {
+  const lo = g.floorY - TALL
+  const over = (x0: number, x1: number): boolean => x + HALF - 4 > x0 && x - HALF + 4 < x1
+  if (g.planks.some((p) => p.y > lo + 8 && p.y <= g.floorY + 2 && over(p.x0, p.x1))) return true
+  return (extrasOf(g).crates ?? []).some((k) => k.y + k.h > lo + 8 && k.y < g.floorY && over(k.x, k.x + k.w))
+}
+
+/** The nearest floor spot to x where it hides no books, keeps off the door and the cart; null if there is none. */
+export function clearSpot(g: StageGeometry, x: number): number | null {
+  const blocked = (v: number): boolean =>
+    coversBooks(g, v) || (!!g.door && v + HALF > g.door.x && v - HALF < g.door.x + g.door.w) || (!!g.cart && v + HALF > g.cart.x && v - HALF < g.cart.x + g.cart.w)
+  const x0 = clampX(g, x)
+  for (let d = 0; d <= g.width; d += 3) {
+    for (const v of [x0 - d, x0 + d]) if (v >= HALF && v <= g.width - HALF && !blocked(v)) return v
+  }
+  return null
+}
+

@@ -20,7 +20,9 @@ import {
   aisles,
   between,
   clampX,
+  clearSpot,
   climb,
+  coversBooks,
   cycle,
   extrasOf,
   getDown,
@@ -36,7 +38,8 @@ import {
   pose,
   reachSpot,
   surfaceAt,
-  walk
+  walk,
+  z
 } from './steps'
 
 export type Script = { name: string; kind: 'potter' | 'bit' | 'reaction' | 'aside'; steps: Step[] }
@@ -60,7 +63,7 @@ const CREAM = '#fff1e8'
 // ---------- helpers ----------
 
 /** A mark over its head ('!', '?', a note). */
-const mark = (c: Ctx, s: string, color = CREAM, dy = 0): Fx => ({ k: 'glyph', s, x: c.s.x + c.s.face * 8 - 3, y: c.s.y - TALL - 14 + dy, color })
+const mark = (c: Ctx, s: string, color = CREAM, dy = 0): Fx => ({ k: 'glyph', s, x: c.s.x + c.s.face * z(8) - 3, y: c.s.y - TALL - 14 + dy, color })
 const headTop = (c: Ctx): number => c.s.y - TALL
 
 function book(color: string, at: Held['at'] = 'chest', extra: Partial<Held> = {}): Held {
@@ -110,7 +113,7 @@ function rows(g: StageGeometry): Plank[] {
 function floorSpot(c: Ctx, x: number, w: number): { x: number; face: 1 | -1 } {
   const g = c.g
   let face: 1 | -1 = x < g.width / 2 ? 1 : -1
-  let px = clampX(g, x)
+  let px = clearSpot(g, x) ?? clampX(g, x)
   const need = HALF + w
   if (face === 1 && px + need > g.width - 2) px = clampX(g, g.width - 2 - need)
   if (face === -1 && px - need < 2) px = clampX(g, 2 + need)
@@ -144,18 +147,23 @@ export function potter(c: Ctx): Script {
   const steps: Step[] = []
   if (c.s.y !== g.floorY || c.s.clip !== null) steps.push(getDown())
   if (r < 0.34) {
-    // wander somewhere, avoiding the book under the pointer
+    // wander somewhere, avoiding the book under the pointer, and not to stand in front of the books
     let x = c.s.x
-    for (let k = 0; k < 8; k++) {
+    let best = -1
+    for (let k = 0; k < 10; k++) {
       const t = clampX(g, c.s.x + (c.rng() < 0.5 ? -1 : 1) * between(c.rng, 30, 160))
-      if (c.clear(Math.min(t, c.s.x) - HALF, Math.max(t, c.s.x) + HALF, g.floorY)) {
-        x = t
-        break
-      }
+      if (!c.clear(Math.min(t, c.s.x) - HALF, Math.max(t, c.s.x) + HALF, g.floorY)) continue
+      const score = coversBooks(g, t) ? 0 : 1
+      if (score > best) (best = score), (x = t)
+      if (score === 1) break
     }
-    steps.push(walk(x, 24), pose(between(c.rng, 1500, 4000), { body: 'stand', head: 'auto', tail: 'auto' }))
+    if (best === 0) x = clearSpot(g, x) ?? x
+    steps.push(walk(x, z(24)), pose(between(c.rng, 1500, 4000), { body: 'stand', head: 'auto', tail: 'auto' }))
     return { name: 'wander', kind: 'potter', steps }
   }
+  // anything done standing still, done where it hides no books
+  const spot = coversBooks(g, c.s.x) ? clearSpot(g, c.s.x) : null
+  if (spot !== null && Math.abs(spot - c.s.x) <= 220) steps.push(walk(spot, z(24)))
   if (r < 0.5) {
     steps.push(
       pose(1000, { body: 'stand', head: 'side', tail: 'auto' }),
@@ -187,14 +195,14 @@ function readSteps(c: Ctx, ms: number): Step[] {
   const upside = c.rng() < 0.35
   let side: 1 | -1 = 1
   return [
-    walk((c2) => c2.rugX, 24),
+    walk((c2) => c2.rugX, z(24)),
     later((c2) => {
-      side = c2.s.x + 30 < c2.g.width ? 1 : -1
+      side = c2.s.x + z(30) < c2.g.width ? 1 : -1
       if (!c2.night) return []
       return [
         now((c3) => {
           c3.s.face = side
-          c3.s.props.push({ k: 'lamp', x: clampX(c3.g, c3.s.x + side * 24), y: c3.g.floorY, on: false })
+          c3.s.props.push({ k: 'lamp', x: clampX(c3.g, c3.s.x + side * z(24)), y: c3.g.floorY, on: false })
         }),
         pose(500, { body: 'front', head: 'auto' }),
         now((c3) => {
@@ -236,7 +244,7 @@ export const POTTER: Record<string, Plan> = { read: (c) => readSteps(c, 20000) }
 
 // ---------- idle shenanigans ----------
 
-export const BIT_NAMES = ['ladder', 'book-swap', 'nap', 'dust', 'lamp', 'wash', 'tower', 'peek', 'ride', 'stamp', 'night', 'sweep', 'ruck', 'roll', 'peer', 'sort'] as const
+export const BIT_NAMES = ['ladder', 'book-swap', 'nap', 'dust', 'lamp', 'wash', 'tower', 'peek', 'hide', 'stamp', 'night', 'sweep', 'ruck', 'roll', 'peer', 'sort'] as const
 export type BitName = (typeof BIT_NAMES)[number]
 
 const ALL: Scene[] = ['hall', 'room', 'triage']
@@ -250,7 +258,7 @@ export const BIT_SCENES: Record<BitName, readonly Scene[]> = {
   wash: ALL,
   tower: ALL,
   peek: ['hall'],
-  ride: ['hall'],
+  hide: ['hall'],
   stamp: ALL,
   night: ALL,
   sweep: ['hall'],
@@ -264,22 +272,22 @@ export const BITS: Record<BitName, Plan> = {
   // push the rolling ladder along a row and ride it
   ladder: (c) => {
     const g = c.g
-    const cand = rows(g).filter((r) => r.x1 - r.x0 >= 120 && g.floorY - r.y >= 30)
+    const cand = rows(g).filter((r) => r.x1 - r.x0 >= 140 && g.floorY - r.y >= 40)
     if (!cand.length) return null
     const row = pickOf(c.rng, cand)
     const dir: 1 | -1 = Math.abs(c.s.x - row.x0) <= Math.abs(c.s.x - row.x1) ? 1 : -1
-    const a = clampX(g, dir === 1 ? row.x0 + 14 : row.x1 - 14)
-    const b = clampX(g, dir === 1 ? row.x1 - 14 : row.x0 + 14)
-    if (Math.abs(b - a) < 70) return null
-    const top = Math.max(4, row.y - 34)
-    const rung = Math.max(top + 30, g.floorY - 22)
+    const a = clampX(g, dir === 1 ? row.x0 + 18 : row.x1 - 18)
+    const b = clampX(g, dir === 1 ? row.x1 - 18 : row.x0 + 18)
+    if (Math.abs(b - a) < 90) return null
+    const top = Math.max(4, row.y - z(34))
+    const rung = Math.max(top + 40, g.floorY - z(22))
     let x0 = 0
     let x1 = 0
     return [
       getDown(),
       ...ladderIn(a, top),
       // push it along a little, then hop on
-      now((c2) => (c2.s.x = clampX(g, a - dir * 20))),
+      now((c2) => (c2.s.x = clampX(g, a - dir * z(20)))),
       {
         enter: (c2) => {
           x0 = c2.s.x
@@ -289,16 +297,16 @@ export const BITS: Record<BitName, Plan> = {
         },
         ms: 1600,
         at: (c2, t, u) => {
-          c2.s.x = Math.round(x0 + dir * 30 * u)
+          c2.s.x = Math.round(x0 + dir * z(30) * u)
           c2.s.body = 'push'
           c2.s.dy = Math.floor(t / 200) % 2 ? -1 : 0
           const lad = ladderOf(c2)
-          if (lad) lad.x = c2.s.x + dir * 20
+          if (lad) lad.x = c2.s.x + dir * z(20)
         }
       },
       later((c2) => {
         const lad = ladderOf(c2)
-        return lad ? [hop(lad.x, rung, 8)] : []
+        return lad ? [hop(lad.x, rung, 11)] : []
       }),
       {
         enter: (c2) => {
@@ -306,7 +314,7 @@ export const BITS: Record<BitName, Plan> = {
           x1 = b
           c2.s.face = dir
         },
-        ms: () => (Math.abs(x1 - x0) / 60) * 1000 + 400,
+        ms: () => (Math.abs(x1 - x0) / 80) * 1000 + 400,
         at: (c2, t, u) => {
           const k = 1 - (1 - u) * (1 - u)
           c2.s.x = Math.round(lerp(x0, x1, k))
@@ -315,10 +323,10 @@ export const BITS: Record<BitName, Plan> = {
           c2.s.head = u > 0.85 ? 'happy' : 'side'
           const lad = ladderOf(c2)
           if (lad) lad.x = c2.s.x
-          c2.s.fx = u < 0.85 ? [{ k: 'wind', x: c2.s.x - dir * 26, y: c2.s.y - 34, n: Math.floor(t / 150) % 2, s: dir === 1 ? 'r' : 'l' }] : []
+          c2.s.fx = u < 0.85 ? [{ k: 'wind', x: c2.s.x - dir * z(26), y: c2.s.y - z(34), n: Math.floor(t / 150) % 2, s: dir === 1 ? 'r' : 'l' }] : []
         }
       },
-      pose(900, { body: 'climb1', head: 'happy', tail: 'auto' }, (c2, t) => (c2.s.fx = t < 600 ? [sparkleAt(c2.s.x + dir * 16, c2.s.y - 44, t, 200)] : [])),
+      pose(900, { body: 'climb1', head: 'happy', tail: 'auto' }, (c2, t) => (c2.s.fx = t < 600 ? [sparkleAt(c2.s.x + dir * z(16), c2.s.y - z(44), t, 200)] : [])),
       climb(() => g.floorY),
       ladderOut(),
       pose(1200, { body: 'stand', head: 'auto', tail: 'auto' })
@@ -334,12 +342,16 @@ export const BITS: Record<BitName, Plan> = {
     const spot = reachSpot(c, b.x + b.w / 2, by, false)
     // the wrong place: lying across the tops of its neighbours a few books along
     const p = b.plank
-    let wx = b.x + b.w / 2 + (spot.face === 1 ? 26 : -26)
-    if (wx < p.x0 + 12 || wx > p.x1 - 12) wx = b.x + b.w / 2 - (spot.face === 1 ? 26 : -26)
+    const along = Math.max(26, b.w + 8)
+    let wx = b.x + b.w / 2 + (spot.face === 1 ? along : -along)
+    if (wx < p.x0 + 12 || wx > p.x1 - 12) wx = b.x + b.w / 2 - (spot.face === 1 ? along : -along)
+    // across the tops of its neighbours on the same plank, or flat on the plank if there are none there
     const nb = c.g.bookNear(Math.round(wx), p.y)
-    const wy = nb ? nb.y - 6 : p.y - 6
-    const ww = Math.max(14, Math.min(26, b.h - 18))
-    const wrong: Prop = { k: 'flatBook', x: Math.round(wx - ww / 2), y: wy, w: ww, color }
+    const onPlank = nb && Math.abs(nb.y + nb.h - p.y) <= 2 && nb.x <= wx + 4 && nb.x + nb.w >= wx - 4 && nb.item.key !== b.item.key
+    const thick = Math.max(6, Math.min(10, Math.round(b.w / 3)))
+    const wy = onPlank ? nb.y - thick : p.y - thick
+    const ww = Math.max(18, Math.min(b.h - 6, p.x1 - p.x0 - 8))
+    const wrong: Prop = { k: 'flatBook', x: Math.round(Math.max(p.x0 + 2, Math.min(p.x1 - 2 - ww, wx - ww / 2))), y: wy, w: ww, h: thick, color }
     const gap: Prop = { k: 'gap', x: b.x, y: b.y, w: b.w, h: b.h }
     const theBook = (at: Held['at'], extra: Partial<Held> = {}): Held => book(color, at, { w: b.w, h: b.h, ...extra })
     return [
@@ -352,12 +364,12 @@ export const BITS: Record<BitName, Plan> = {
       }),
       pose(500, { body: 'carry', head: 'auto', held: [theBook('chest')] }),
       // step back and read it, upside down
-      later((c2) => (c2.s.y === c2.g.floorY ? [walk(spot.x - spot.face * 34, 24, { carry: true })] : [turn()])),
+      later((c2) => (c2.s.y === c2.g.floorY ? [walk(spot.x - spot.face * z(34), z(24), { carry: true })] : [turn()])),
       pose(5200, { body: 'carry', head: 'autoRead', held: [book(color, 'chest', { open: true, flip: true })] }, (c2, t) => {
         c2.s.fx = t > 2600 && t < 3800 ? [mark(c2, '?')] : []
         c2.s.headDy = t > 2600 && t < 3800 ? 1 : 0
       }),
-      later((c2) => (c2.s.x !== spot.x ? [walk(spot.x, 24, { carry: true })] : [])),
+      later((c2) => (c2.s.x !== spot.x ? [walk(spot.x, z(24), { carry: true })] : [])),
       face(spot.face),
       // back on the shelf, in the wrong place
       pose(500, { body: 'front', head: 'auto', held: [theBook('2')] }),
@@ -366,7 +378,7 @@ export const BITS: Record<BitName, Plan> = {
         c2.s.props.push(wrong)
       }),
       pose(900, { body: 'stand', head: 'shut' }),
-      later((c2) => (c2.s.y === c2.g.floorY ? [walk(spot.x - spot.face * 30, 24)] : [turn()])),
+      later((c2) => (c2.s.y === c2.g.floorY ? [walk(spot.x - spot.face * z(30), z(24))] : [turn()])),
       pose(700, { body: 'stand', head: 'auto' }),
       // ...notices
       face(spot.face),
@@ -374,7 +386,7 @@ export const BITS: Record<BitName, Plan> = {
         c2.s.fx = [mark(c2, '!', YELLOW)]
         c2.s.dy = t < 150 ? -3 : 0
       }),
-      later((c2) => (c2.s.x !== spot.x ? [walk(spot.x, 40)] : [])),
+      later((c2) => (c2.s.x !== spot.x ? [walk(spot.x, z(40))] : [])),
       face(spot.face),
       pose(500, { body: 'front', head: 'auto' }),
       now((c2) => {
@@ -395,28 +407,28 @@ export const BITS: Record<BitName, Plan> = {
   // nap on top of a bookcase with the tail hanging over the edge
   nap: (c) => {
     const g = c.g
-    const tops = g.bookcaseTops.filter((t) => t.x1 - t.x0 >= 56 && t.y < g.floorY - 10)
+    const tops = g.bookcaseTops.filter((t) => t.x1 - t.x0 >= 64 && t.y < g.floorY - 10)
     if (!tops.length) return null
     const t = pickOf(c.rng, tops)
     // sleep at one end with the tail over the edge; the ladder goes at the other end
     const left = c.rng() < 0.5
-    const sx = left ? Math.max(t.x0 + 22, HALF + 10) : Math.min(t.x1 - 22, g.width - HALF - 10)
-    const lx = left ? Math.min(t.x1 - 14, sx + 40) : Math.max(t.x0 + 14, sx - 40)
+    const sx = left ? Math.max(t.x0 + 28, HALF + 10) : Math.min(t.x1 - 28, g.width - HALF - 10)
+    const lx = left ? Math.min(t.x1 - 18, sx + 52) : Math.max(t.x0 + 18, sx - 52)
     const ms = between(c.rng, 25000, 40000)
     return [
       goTo(lx, t.y),
-      walk(sx, 20),
+      walk(sx, z(20)),
       face(left ? 1 : -1),
       pose(1200, { body: 'armsUp', head: 'ahh', tail: 'auto' }),
       pose(900, { body: 'sit', head: 'sleep', tail: 'auto' }),
       pose(ms, { body: 'sleep', head: 'sleep', tail: 'none', hang: true }, (c2, tt) => {
         const n = Math.floor(tt / 1100) % 4
         c2.s.tail = Math.floor(tt / 1100) % 7 === 5 ? 'hangSway' : 'none'
-        const [hx, hy] = [c2.s.x + c2.s.face * 16, c2.s.y - 28]
+        const [hx, hy] = [c2.s.x + c2.s.face * z(16), c2.s.y - z(28)]
         const fx: Fx[] = []
         if (n >= 1) fx.push({ k: 'glyph', s: 'z', x: hx, y: hy, color: CREAM })
-        if (n >= 2) fx.push({ k: 'glyph', s: 'z', x: hx + c2.s.face * 7, y: hy - 10, color: CREAM })
-        if (n >= 3) fx.push({ k: 'glyph', s: 'Z', x: hx + c2.s.face * 12, y: hy - 22, color: CREAM })
+        if (n >= 2) fx.push({ k: 'glyph', s: 'z', x: hx + c2.s.face * z(7), y: hy - z(10), color: CREAM })
+        if (n >= 3) fx.push({ k: 'glyph', s: 'Z', x: hx + c2.s.face * z(12), y: hy - z(22), color: CREAM })
         c2.s.fx = fx
       }),
       pose(1300, { body: 'armsUp', head: 'ahh', hang: false, tail: 'auto' }),
@@ -442,11 +454,11 @@ export const BITS: Record<BitName, Plan> = {
       pose(700, { body: 'stand', head: 'ahh', held: [{ k: 'duster', at: '2' }] }, (c2, t) => (c2.s.headDy = t > 350 ? -2 : -1)),
       pose(1000, { body: 'stand', head: 'squint', held: [{ k: 'duster', at: '2' }] }, (c2, t) => {
         c2.s.dy = t < 150 ? -3 : 0
-        c2.s.dx = t < 300 ? -c2.s.face * 2 : 0
+        c2.s.dx = t < 300 ? -c2.s.face * z(2) : 0
         c2.s.headDy = t < 300 ? 2 : 0
         c2.s.fx = [
-          { k: 'dust', x: c2.s.x + c2.s.face * 20, y: c2.s.y - 30, n: 10 + Math.floor(t / 200) },
-          sparkleAt(c2.s.x + c2.s.face * 14, c2.s.y - 34, t, 150)
+          { k: 'dust', x: c2.s.x + c2.s.face * z(20), y: c2.s.y - z(30), n: 10 + Math.floor(t / 200) },
+          sparkleAt(c2.s.x + c2.s.face * z(14), c2.s.y - z(34), t, 150)
         ]
       }),
       pose(900, { body: 'front', head: 'blink', held: [] }),
@@ -461,13 +473,13 @@ export const BITS: Record<BitName, Plan> = {
     const L = extrasOf(g).lamp
     const color = pickOf(c.rng, SPINES)
     const own = !L
-    const lampX = L ? L.x + L.w / 2 : clampX(g, c.rugX + 24)
-    const side: 1 | -1 = lampX + 30 < g.width - HALF ? 1 : -1 // it sits on this side of the lamp
-    const sx = clampX(g, lampX + side * 26)
+    const lampX = L ? L.x + L.w / 2 : clampX(g, c.rugX + z(24))
+    const side: 1 | -1 = lampX + z(30) + HALF < g.width ? 1 : -1 // it sits on this side of the lamp
+    const sx = clampX(g, lampX + side * ((L ? L.w / 2 : 6) + HALF - 2))
     let bookAt = 0
     return [
       getDown(),
-      walk(sx, 24),
+      walk(sx, z(24)),
       ...(own
         ? [
             now((c2: Ctx) => c2.s.props.push({ k: 'lamp', x: clampX(g, lampX), y: g.floorY, on: false })),
@@ -489,10 +501,10 @@ export const BITS: Record<BitName, Plan> = {
       pose(3200, { body: 'sit', head: 'sleep', tail: 'curl', held: [] }, (c2, t) => {
         c2.s.headDy = 2
         if (t < 50) {
-          bookAt = c2.s.x + c2.s.face * 12
-          c2.s.props.push({ k: 'flatBook', x: bookAt - 9, y: c2.g.floorY - 6, w: 18, color })
+          bookAt = c2.s.x + c2.s.face * z(12)
+          c2.s.props.push({ k: 'flatBook', x: bookAt - 12, y: c2.g.floorY - 7, w: 24, h: 7, color })
         }
-        c2.s.fx = t > 800 ? [{ k: 'glyph', s: 'z', x: c2.s.x + c2.s.face * 16, y: c2.s.y - 44 - (Math.floor(t / 700) % 2) * 2 }] : []
+        c2.s.fx = t > 800 ? [{ k: 'glyph', s: 'z', x: c2.s.x + c2.s.face * z(16), y: c2.s.y - z(44) - (Math.floor(t / 700) % 2) * 2 }] : []
       }),
       // !
       pose(700, { body: 'stand', head: 'wide', tail: 'up' }, (c2, t) => {
@@ -518,20 +530,20 @@ export const BITS: Record<BitName, Plan> = {
   // wash a book in a tiny basin and shake its pages dry
   wash: (c) => {
     const color = pickOf(c.rng, SPINES)
-    const spot = floorSpot(c, c.s.x + between(c.rng, -60, 60), 34)
+    const spot = floorSpot(c, c.s.x + between(c.rng, -60, 60), z(34))
     let bx = 0
     return [
       getDown(),
-      walk(spot.x, 24),
+      walk(spot.x, z(24)),
       face(spot.face),
       now((c2) => {
-        bx = c2.s.x + c2.s.face * 24
-        c2.s.props.push({ k: 'basin', x: bx - 13, y: c2.g.floorY })
+        bx = c2.s.x + c2.s.face * z(24)
+        c2.s.props.push({ k: 'basin', x: bx - 17, y: c2.g.floorY })
       }),
       pose(600, { body: 'crouch', head: 'auto', tail: 'auto', held: [book(color, '2')] }),
       cycle(3200, 300, [{ headDy: 0, dy: 0 }, { headDy: 1, dy: 1 }], { body: 'crouch', head: 'read', held: [book(color, '2')] }, (c2, t) => {
         const n = Math.floor(t / 300)
-        c2.s.fx = [{ k: 'drops', x: bx, y: c2.g.floorY - 12, n }]
+        c2.s.fx = [{ k: 'drops', x: bx, y: c2.g.floorY - z(12), n }]
         const h = c2.s.held[0]
         if (h) h.flip = n % 2 === 1
       }),
@@ -541,10 +553,10 @@ export const BITS: Record<BitName, Plan> = {
         const h = c2.s.held[0]
         if (h) h.open = n % 2 === 0
         c2.s.dx = n % 2 ? 1 : -1
-        c2.s.fx = [{ k: 'drops', x: c2.s.x + c2.s.face * 22, y: c2.s.y - 24, n: n + 20 }]
+        c2.s.fx = [{ k: 'drops', x: c2.s.x + c2.s.face * z(22), y: c2.s.y - z(24), n: n + 20 }]
       }),
       pose(1100, { body: 'armsUp', head: 'happy', held: [book(color, 'chest')] }, (c2, t) => {
-        c2.s.fx = [sparkleAt(c2.s.x + 8, c2.s.y - 58, t)]
+        c2.s.fx = [sparkleAt(c2.s.x + z(8), c2.s.y - z(58), t)]
       }),
       pose(500, { body: 'crouch', head: 'auto', held: [] }),
       now(drop('basin')),
@@ -554,7 +566,7 @@ export const BITS: Record<BitName, Plan> = {
 
   // stack books into a wobbly tower that slowly tips: it catches it, or it's a soft tumble
   tower: (c) => {
-    const spot = floorSpot(c, c.s.x + between(c.rng, -60, 60), 30)
+    const spot = floorSpot(c, c.s.x + between(c.rng, -60, 60), z(30))
     const colors = Array.from({ length: 7 }, () => pickOf(c.rng, SPINES))
     const caught = c.rng() < 0.5
     let tx = 0
@@ -570,10 +582,10 @@ export const BITS: Record<BitName, Plan> = {
     ]
     return [
       getDown(),
-      walk(spot.x, 24),
+      walk(spot.x, z(24)),
       face(spot.face),
       now((c2) => {
-        tx = c2.s.x + c2.s.face * 28
+        tx = c2.s.x + c2.s.face * z(28)
         c2.s.props.push({ k: 'tower', x: tx, y: c2.g.floorY, colors: [], lean: 0 })
       }),
       ...[0, 1, 2, 3, 4, 5, 6].flatMap(add),
@@ -593,11 +605,11 @@ export const BITS: Record<BitName, Plan> = {
       ...(caught
         ? [
             pose(1800, { body: 'armsUp', head: 'squint' }, (c2, t) => {
-              c2.s.x = clampX(c2.g, tx - c2.s.face * 12)
+              c2.s.x = clampX(c2.g, tx - c2.s.face * z(12))
               const tw = tower(c2)
-              if (tw) tw.lean = t < 600 ? c2.s.face * 4 : 0
+              if (tw) tw.lean = t < 600 ? c2.s.face * z(4) : 0
               c2.s.head = t < 600 ? 'squint' : 'happy'
-              c2.s.fx = t > 600 ? [sparkleAt(tx, c2.g.floorY - 46, t)] : []
+              c2.s.fx = t > 600 ? [sparkleAt(tx, c2.g.floorY - z(60), t)] : []
             }),
             pose(900, { body: 'stand', head: 'blink' }),
             ...[6, 5, 4, 3, 2, 1, 0].flatMap((i) => [
@@ -618,7 +630,7 @@ export const BITS: Record<BitName, Plan> = {
               }
             }),
             pose(1600, { body: 'stand', head: 'squint' }, (c2, t) => {
-              c2.s.fx = t < 500 ? [{ k: 'dust', x: tx + c2.s.face * 12, y: c2.g.floorY - 4, n: 30 + Math.floor(t / 160) }] : []
+              c2.s.fx = t < 500 ? [{ k: 'dust', x: tx + c2.s.face * z(12), y: c2.g.floorY - 4, n: 30 + Math.floor(t / 160) }] : []
               c2.s.dy = t > 200 && t < 350 ? -3 : 0
             }),
             pose(1100, { body: 'shrug', head: 'blink' }),
@@ -645,89 +657,116 @@ export const BITS: Record<BitName, Plan> = {
     const at = (above: number): number => rim + TALL - above // feet y so `above` rows show over the rim
     return [
       getDown(),
-      walk(cx + (c.s.x < cx ? -40 : 40), 30),
-      hop(cx, rim, 14),
+      walk(cx + (c.s.x < cx ? -z(40) : z(40)), z(30)),
+      hop(cx, rim, z(14)),
       now((c2) => (c2.s.clip = rim)),
       pose(400, { body: 'stand', head: 'auto' }, (c2, _t, u) => (c2.s.y = Math.round(lerp(rim, at(0), u)))),
       pose(1800, { body: 'stand', head: 'blink' }, (c2) => (c2.s.y = at(0))),
       // ears first...
-      pose(700, { body: 'stand', head: 'twitch' }, (c2, _t, u) => (c2.s.y = Math.round(lerp(at(0), at(8), u)))),
+      pose(700, { body: 'stand', head: 'twitch' }, (c2, _t, u) => (c2.s.y = Math.round(lerp(at(0), at(10), u)))),
       pose(500, { body: 'stand', head: 'auto' }),
       // ...then the glasses
-      pose(500, { body: 'stand', head: 'auto' }, (c2, _t, u) => (c2.s.y = Math.round(lerp(at(8), at(20), u)))),
+      pose(500, { body: 'stand', head: 'auto' }, (c2, _t, u) => (c2.s.y = Math.round(lerp(at(10), at(27), u)))),
       pose(1100, { body: 'stand', head: 'side' }),
       turn(),
       pose(1100, { body: 'stand', head: 'side' }),
       pose(400, { body: 'stand', head: 'blink' }),
-      pose(300, { body: 'stand', head: 'auto' }, (c2, _t, u) => (c2.s.y = Math.round(lerp(at(20), at(0), u)))),
+      pose(300, { body: 'stand', head: 'auto' }, (c2, _t, u) => (c2.s.y = Math.round(lerp(at(27), at(0), u)))),
       pose(1300, { body: 'stand', head: 'auto' }),
       getDown(),
       // nothing to see here
       pose(2600, { body: 'rear', head: 'rear', tail: 'rear' }, (c2, t) => {
         c2.s.tail = Math.floor(t / 450) % 2 ? 'rear2' : 'rear'
-        c2.s.fx = [{ k: 'glyph', s: '♪', x: c2.s.x + 10, y: c2.s.y - TALL - 12 - (Math.floor(t / 400) % 2) * 2, color: CREAM }]
+        c2.s.fx = [{ k: 'glyph', s: '♪', x: c2.s.x + z(10), y: c2.s.y - TALL - 12 - (Math.floor(t / 400) % 2) * 2, color: CREAM }]
       }),
       pose(900, { body: 'stand', head: 'auto' })
     ]
   },
 
-  // push the cart (it won't budge), then ride it anyway, in its head
-  ride: (c) => {
+  // hide in the cart's bottom tray among the new arrivals: ears, then glasses, a look each way, then peekaboo
+  hide: (c) => {
     const g = c.g
     const cart = g.cart
-    if (!cart || cart.w < 30 || cart.h < 20) return null
+    if (!cart || cart.w < 40 || cart.h < 50) return null
+    // the truck's low tray sits 16 px above the floor under its wheels, its lip 3 px higher; the top tray 45 px
+    const ground = cart.y + cart.h
+    const lip = ground - 19
+    const roof = ground - 42 // the underside of the top tray: nothing of it shows above this
+    const room = Math.max(8, lip - roof) // rows of raccoon that can show between the trays
+    const cx = clampX(g, cart.x + cart.w / 2 + 4)
     const right = cart.x + cart.w + HALF + 6 <= g.width - HALF
-    const px = right ? cart.x + cart.w + 12 : cart.x - 12
-    const cx = clampX(g, cart.x + cart.w / 2)
-    const rim = cart.y + 2
+    const side = right ? cart.x + cart.w + z(12) : cart.x - z(12)
+    const at = (above: number): number => lip + TALL - Math.min(above, room) // feet y so `above` rows show over the lip
+    const peek = (above: number): Step => now((c2) => (c2.s.y = at(above)))
     return [
       getDown(),
-      walk(px, 30),
+      walk(clampX(g, side + (right ? z(30) : -z(30))), WALK),
       face(right ? -1 : 1),
-      pose(2200, { body: 'push', head: 'squint', tail: 'out' }, (c2, t) => {
-        c2.s.dy = Math.floor(t / 160) % 2 ? -1 : 0
-        c2.s.dx = Math.floor(t / 160) % 2 ? 1 : 0
-        c2.s.fx = [{ k: 'dust', x: c2.s.x - c2.s.face * 10, y: g.floorY - 2, n: 40 + Math.floor(t / 180) }]
-      }),
-      pose(1000, { body: 'shrug', head: 'blink', tail: 'auto' }, (c2) => (c2.s.fx = [mark(c2, '?')])),
-      hop(cx, rim, 14),
+      // nobody looking?
+      pose(700, { body: 'stand', head: 'side', tail: 'auto' }),
+      pose(800, { body: 'stand', head: 'back', tail: 'auto' }),
+      pose(600, { body: 'stand', head: 'side', tail: 'auto' }),
+      walk(clampX(g, side), WALK),
+      pose(400, { body: 'crouch', head: 'auto', tail: 'low' }),
+      // in it goes, with a rustle
       now((c2) => {
-        c2.s.clip = rim
-        c2.s.y = rim + 22
+        c2.s.clip = lip
+        c2.s.x = cx
+        c2.s.y = at(0)
+        c2.s.tail = 'none'
+        c2.s.fx = [{ k: 'dust', x: right ? cart.x + cart.w - 4 : cart.x + 4, y: lip, n: 2 }]
       }),
-      face(right ? 1 : -1),
-      // wheee
-      pose(3400, { body: 'ride', head: 'happy', tail: 'out' }, (c2, t) => {
-        c2.s.dy = Math.floor(t / 140) % 3 === 0 ? -1 : 0
-        c2.s.fx = [
-          { k: 'wind', x: c2.s.x - c2.s.face * 26, y: c2.s.y - 44, n: Math.floor(t / 150) % 2, s: c2.s.face === 1 ? 'r' : 'l' },
-          { k: 'glyph', s: '♪', x: c2.s.x + c2.s.face * 18, y: c2.s.y - TALL - 10 - (Math.floor(t / 300) % 2) * 3, color: CREAM }
-        ]
+      pose(1600, { body: 'stand', head: 'auto' }, (c2, t) => (c2.s.fx = t < 500 ? [{ k: 'dust', x: right ? cart.x + cart.w - 4 : cart.x + 4, y: lip, n: 2 + Math.floor(t / 150) }] : [])),
+      // ears first...
+      pose(600, { body: 'stand', head: 'twitch' }, (c2, _t, u) => (c2.s.y = at(Math.round(u * 10)))),
+      pose(700, { body: 'stand', head: 'twitch' }),
+      // ...then the glasses, a look each way
+      pose(500, { body: 'stand', head: 'auto' }, (c2, _t, u) => (c2.s.y = at(10 + Math.round(u * 14)))),
+      face(-1),
+      pose(1000, { body: 'stand', head: 'side' }),
+      face(1),
+      pose(1000, { body: 'stand', head: 'side' }),
+      pose(300, { body: 'stand', head: 'blink' }),
+      // duck!
+      peek(0),
+      pose(1400, { body: 'stand', head: 'auto' }),
+      // peekaboo
+      now((c2) => (c2.s.face = right ? 1 : -1)),
+      pose(1300, { body: 'wave1', head: 'happy' }, (c2, t) => {
+        c2.s.y = at(room)
+        c2.s.body = Math.floor(t / 260) % 2 ? 'wave2' : 'wave1'
+        c2.s.fx = [sparkleAt(c2.s.x + c2.s.face * z(14), roof - 4, t, 160)]
       }),
-      pose(1000, { body: 'stand', head: 'dizzy', tail: 'auto' }, (c2, t) => (c2.s.fx = [{ k: 'stars', x: c2.s.x, y: c2.s.y - TALL + 2, n: Math.floor(t / 150) }])),
+      pose(700, { body: 'stand', head: 'shut' }, (c2) => (c2.s.fx = [])),
+      // and out, standing on the tray to hop down
+      now((c2) => {
+        c2.s.y = lip + 3
+        c2.s.clip = lip
+        c2.s.tail = 'auto'
+      }),
       getDown(),
-      pose(800, { body: 'stand', head: 'shut' })
+      pose(600, { body: 'stand', head: 'shut' }, (c2, t) => (c2.s.headDy = Math.floor(t / 200) % 2))
     ]
   },
 
   // stamp an index card with great ceremony
   stamp: (c) => {
-    const spot = floorSpot(c, c.s.x + between(c.rng, -40, 40), 22)
+    const spot = floorSpot(c, c.s.x + between(c.rng, -40, 40), z(22))
     let cx = 0
     const card = (c2: Ctx): Prop | undefined => c2.s.props.find((p) => p.k === 'card')
     return [
       getDown(),
-      walk(spot.x, 24),
+      walk(spot.x, z(24)),
       face(spot.face),
       pose(600, { body: 'crouch', head: 'auto', tail: 'auto' }),
       now((c2) => {
-        cx = c2.s.x + c2.s.face * 18
-        c2.s.props.push({ k: 'card', x: cx - 7, y: c2.g.floorY, on: false })
+        cx = c2.s.x + c2.s.face * z(18)
+        c2.s.props.push({ k: 'card', x: cx - 9, y: c2.g.floorY, on: false })
       }),
       pose(500, { body: 'stand', head: 'auto', held: [{ k: 'stamp', at: '2' }] }),
       // raised high...
       pose(1600, { body: 'reach', head: 'shut', held: [{ k: 'stamp', at: '2' }] }, (c2, t) => {
-        c2.s.fx = [sparkleAt(c2.s.x + c2.s.face * 14, c2.s.y - 60, t, 200)]
+        c2.s.fx = [sparkleAt(c2.s.x + c2.s.face * z(14), c2.s.y - z(60), t, 200)]
         c2.s.dy = t > 900 && Math.floor(t / 120) % 2 ? -1 : 0
       }),
       pose(500, { body: 'reach', head: 'squint', held: [{ k: 'stamp', at: '2' }] }),
@@ -741,7 +780,7 @@ export const BITS: Record<BitName, Plan> = {
       pose(400, { body: 'stand', head: 'auto', held: [{ k: 'stamp', at: '2' }] }),
       now(drop('card')),
       pose(1700, { body: 'armsUp', head: 'happy', held: [{ k: 'card', at: 'chest', stamped: true }] }, (c2, t) => {
-        c2.s.fx = [sparkleAt(c2.s.x, c2.s.y - 64, t)]
+        c2.s.fx = [sparkleAt(c2.s.x, c2.s.y - z(64), t)]
       }),
       pose(800, { body: 'stand', head: 'shut', held: [] }, (c2, t) => (c2.s.headDy = Math.floor(t / 250) % 2))
     ]
@@ -752,20 +791,20 @@ export const BITS: Record<BitName, Plan> = {
     if (!c.night) return null
     return [
       getDown(),
-      walk((c2) => clampX(c2.g, c2.rugX + between(c2.rng, -40, 40)), 24),
+      walk((c2) => clampX(c2.g, c2.rugX + between(c2.rng, -50, 50)), z(24)),
       face(1),
       pose(700, { body: 'carry', head: 'auto', tail: 'auto', held: [{ k: 'flashlight', at: 'chest' }] }),
       pose(3200, { body: 'carry', head: 'spooky', held: [{ k: 'flashlight', at: 'chest', open: true }] }, (c2, t) => {
         c2.s.dx = Math.floor(t / 500) % 4 === 1 ? 1 : Math.floor(t / 500) % 4 === 3 ? -1 : 0
-        c2.s.fx = [{ k: 'glow', x: c2.s.x, y: c2.s.y - 26 }]
+        c2.s.fx = [{ k: 'glow', x: c2.s.x, y: c2.s.y - z(26) }]
       }),
       pose(1400, { body: 'carry', head: 'happy', held: [{ k: 'flashlight', at: 'chest', open: true }] }, (c2, t) => {
         c2.s.dy = Math.floor(t / 150) % 2 ? -2 : 0
-        c2.s.fx = [{ k: 'glow', x: c2.s.x, y: c2.s.y - 26 }]
+        c2.s.fx = [{ k: 'glow', x: c2.s.x, y: c2.s.y - z(26) }]
       }),
       // and a look round the dark with it
       pose(2400, { body: 'point', head: 'side', held: [{ k: 'flashlight', at: '2', open: true }] }, (c2, t) => {
-        c2.s.fx = [{ k: 'beam', x: c2.s.x + c2.s.face * 22, y: c2.s.y - 34, s: c2.s.face === 1 ? 'r' : 'l' }]
+        c2.s.fx = [{ k: 'beam', x: c2.s.x + c2.s.face * z(22), y: c2.s.y - z(34), s: c2.s.face === 1 ? 'r' : 'l' }]
         if (t > 1200 && c2.s.face === 1) c2.s.face = -1
       }),
       pose(600, { body: 'stand', head: 'auto', held: [] })
@@ -776,12 +815,12 @@ export const BITS: Record<BitName, Plan> = {
   sweep: (c) => {
     const g = c.g
     const rug = extrasOf(g).rug
-    const x0 = clampX(g, rug ? Math.max(rug.x0 + 30, c.s.x - 60) : c.s.x - 50)
-    const dir: 1 | -1 = x0 + 120 < g.width - HALF ? 1 : -1
-    const x1 = clampX(g, x0 + dir * 110)
+    const x0 = clampX(g, rug ? Math.max(rug.x0 + 30, c.s.x - z(60)) : c.s.x - z(50))
+    const dir: 1 | -1 = x0 + z(120) < g.width - HALF ? 1 : -1
+    const x1 = clampX(g, x0 + dir * z(110))
     return [
       getDown(),
-      walk(x0, 30),
+      walk(x0, z(30)),
       face(dir),
       {
         enter: (c2) => {
@@ -789,18 +828,18 @@ export const BITS: Record<BitName, Plan> = {
           c2.s.head = 'squint'
           c2.s.tail = 'auto'
         },
-        ms: () => (Math.abs(x1 - x0) / 18) * 1000,
+        ms: () => (Math.abs(x1 - x0) / z(18)) * 1000,
         at: (c2, t, u) => {
           c2.s.x = Math.round(lerp(x0, x1, u))
           const k = Math.floor(t / 260) % 2
           c2.s.body = k ? 'sweep2' : 'sweep1'
           c2.s.dy = k ? -1 : 0
-          c2.s.fx = [{ k: 'dust', x: c2.s.x + dir * 24, y: g.floorY - 2, n: Math.floor(t / 260) % 4 }]
+          c2.s.fx = [{ k: 'dust', x: c2.s.x + dir * z(24), y: g.floorY - 2, n: Math.floor(t / 260) % 4 }]
         }
       },
       // a neat little pile
       pose(900, { body: 'stand', head: 'auto', held: [{ k: 'broom', at: 'chest' }] }, (c2) => {
-        c2.s.fx = [{ k: 'dust', x: c2.s.x + dir * 24, y: g.floorY - 2, n: 3 }]
+        c2.s.fx = [{ k: 'dust', x: c2.s.x + dir * z(24), y: g.floorY - 2, n: 3 }]
       }),
       pose(900, { body: 'stand', head: 'side', held: [{ k: 'broom', at: 'chest' }] }),
       turn(),
@@ -809,12 +848,12 @@ export const BITS: Record<BitName, Plan> = {
       // under the rug it goes
       pose(700, { body: 'crouch', head: 'auto', held: [], rugLift: true }),
       cycle(1600, 200, [{ body: 'sweep1' }, { body: 'sweep2' }], { head: 'squint', held: [{ k: 'broom', at: 'chest' }], rugLift: true }, (c2, t) => {
-        c2.s.fx = t < 1200 ? [{ k: 'dust', x: c2.s.x + dir * 20, y: g.floorY - 2, n: Math.max(0, 3 - Math.floor(t / 400)) }] : []
+        c2.s.fx = t < 1200 ? [{ k: 'dust', x: c2.s.x + dir * z(20), y: g.floorY - 2, n: Math.max(0, 3 - Math.floor(t / 400)) }] : []
       }),
       pose(500, { body: 'crouch', head: 'auto', held: [], rugLift: false }),
       // pat pat
       cycle(900, 220, [{ body: 'crouch', dy: 0 }, { body: 'crouch', dy: 1 }], { head: 'shut' }),
-      pose(1100, { body: 'stand', head: 'back' }, (c2) => (c2.s.fx = [{ k: 'glyph', s: '♪', x: c2.s.x - c2.s.face * 10, y: c2.s.y - TALL - 10, color: CREAM }])),
+      pose(1100, { body: 'stand', head: 'back' }, (c2) => (c2.s.fx = [{ k: 'glyph', s: '♪', x: c2.s.x - c2.s.face * z(10), y: c2.s.y - TALL - 10, color: CREAM }])),
       pose(400, { body: 'stand', head: 'auto' })
     ]
   },
@@ -822,26 +861,26 @@ export const BITS: Record<BitName, Plan> = {
   // a ruck in the runner: stamp it flat, and it pops up further along, twice, until it sits on it
   ruck: (c) => {
     const g = c.g
-    const start = clampX(g, c.s.x + (c.s.x < g.width / 2 ? 50 : -50))
+    const start = clampX(g, c.s.x + (c.s.x < g.width / 2 ? z(50) : -z(50)))
     const dir: 1 | -1 = start > c.s.x ? 1 : -1
-    const spots = [0, 1, 2].map((i) => clampX(g, start + dir * i * 46))
+    const spots = [0, 1, 2].map((i) => clampX(g, start + dir * i * z(46)))
     const hump = (c2: Ctx): Prop | undefined => c2.s.props.find((p) => p.k === 'hump')
     const chase = (i: number): Step[] => [
       now((c2) => {
         c2.s.props = c2.s.props.filter((p) => p.k !== 'hump')
-        c2.s.props.push({ k: 'hump', x: spots[i] - 12, y: g.floorY, w: 24, n: 0 })
+        c2.s.props.push({ k: 'hump', x: spots[i] - 16, y: g.floorY, w: 32, n: 0 })
       }),
       pose(500, { body: 'stand', head: i ? 'wide' : 'side' }, (c2, _t, u) => {
         const h = hump(c2)
-        if (h) h.n = Math.round(u * 7)
+        if (h) h.n = Math.round(u * 9)
         c2.s.fx = i ? [mark(c2, '!', YELLOW)] : []
       }),
-      walk(spots[i] - dir * 14, i ? HURRY : WALK),
+      walk(spots[i] - dir * z(14), i ? HURRY : WALK),
       face(dir),
       // stamp stamp
       cycle(1200, 200, [{ body: 'walk1', dy: -3 }, { body: 'stand', dy: 0 }], { head: 'squint', tail: 'up' }, (c2, t) => {
         const h = hump(c2)
-        if (h) h.n = Math.max(0, 7 - Math.floor(t / 170))
+        if (h) h.n = Math.max(0, 9 - Math.floor(t / 130))
         c2.s.fx = Math.floor(t / 200) % 2 ? [{ k: 'lines', x: spots[i], y: g.floorY }] : []
       }),
       pose(600, { body: 'stand', head: 'shut' }, (c2) => {
@@ -858,7 +897,7 @@ export const BITS: Record<BitName, Plan> = {
       // it'll stay down if you sit on it
       now((c2) => {
         const h = hump(c2)
-        if (h) h.n = 6
+        if (h) h.n = 8
       }),
       walk(spots[2], WALK),
       pose(4500, { body: 'sit', head: 'shut', tail: 'curl' }, (c2) => {
@@ -882,20 +921,20 @@ export const BITS: Record<BitName, Plan> = {
       {
         enter: (c2) => {
           x0 = c2.s.x
-          x1 = clampX(g, x0 + dir * 64)
+          x1 = clampX(g, x0 + dir * z(64))
           c2.s.face = dir
         },
         ms: 1800,
         at: (c2, t, u) => {
           c2.s.x = Math.round(lerp(x0, x1, u))
-          const q = Math.floor(Math.abs(c2.s.x - x0) / 9)
+          const q = Math.floor(Math.abs(c2.s.x - x0) / 12)
           const k = ((q % 4) + 4) % 4
           c2.s.body = ['roll1', 'roll2', 'roll3', 'roll4'][dir === 1 ? k : 3 - k]
-          c2.s.fx = t > 1400 ? [{ k: 'dust', x: c2.s.x - dir * 14, y: g.floorY - 2, n: Math.floor(t / 200) % 4 }] : []
+          c2.s.fx = t > 1400 ? [{ k: 'dust', x: c2.s.x - dir * z(14), y: g.floorY - 2, n: Math.floor(t / 200) % 4 }] : []
         }
       },
       cycle(3200, 300, [{ body: 'sprawl1' }, { body: 'sprawl2' }], { head: 'happy', tail: 'none' }, (c2, t) => {
-        c2.s.fx = t > 1500 && t < 2600 ? [{ k: 'glyph', s: '♥', x: c2.s.x + 6, y: c2.s.y - 40, color: '#ff77a8' }] : []
+        c2.s.fx = t > 1500 && t < 2600 ? [{ k: 'glyph', s: '♥', x: c2.s.x + z(6), y: c2.s.y - z(40), color: '#ff77a8' }] : []
       }),
       pose(1600, { body: 'stand', head: 'dizzy', tail: 'auto' }, (c2, t) => {
         c2.s.dx = Math.floor(t / 300) % 2 ? 1 : -1
@@ -937,88 +976,190 @@ export const BITS: Record<BitName, Plan> = {
     ]
   },
 
-  // sort the new arrivals into crates: read, toss, miss, bonk
+  // sort the new arrivals into crates: read one, toss it in; one goes in the wrong crate, so it hops up
+  // and fishes it back out; now and then one bonks it on the head
   sort: (c) => {
     const g = c.g
     const ex = extrasOf(g)
     const table = ex.table ?? (g.planks.length ? g.planks.reduce((a, b) => (b.x1 - b.x0 > a.x1 - a.x0 ? b : a)) : null)
     const tableBox: Box | null = table ? ('w' in table ? table : { x: table.x0, y: table.y, w: table.x1 - table.x0, h: Math.max(1, g.floorY - table.y) }) : null
     if (!tableBox || g.floorY - tableBox.y > REACH_UP + 6) return null
-    const tside: 1 | -1 = tableBox.x + tableBox.w + 40 < g.width - HALF ? 1 : -1
-    const sx = clampX(g, tside === 1 ? tableBox.x + tableBox.w + 18 : tableBox.x - 18)
-    const crates = (ex.crates ?? []).filter((k) => k.y + k.h <= g.floorY + 4)
-    const own = !crates.length
+    const all = (ex.crates ?? []).filter((k) => k.y + k.h <= g.floorY + 4 && k.w >= 16)
+    // only crates with an open top: not under another crate, and within a hop of the floor
+    const open = all.filter((k) => !all.some((j) => j !== k && j.y < k.y && j.y + j.h >= k.y - 3 && j.x < k.x + k.w - 4 && j.x + j.w > k.x + 4) && g.floorY - k.y <= REACH_UP + 24)
+    const crateSide: 1 | -1 = open.length ? (open.reduce((a, k) => a + k.x + k.w / 2, 0) / open.length > tableBox.x + tableBox.w / 2 ? 1 : -1) : tableBox.x + tableBox.w + 80 < g.width - HALF ? 1 : -1
+    const sx = clampX(g, crateSide === 1 ? tableBox.x + tableBox.w + HALF - 2 : tableBox.x - HALF + 2)
+    const own = !open.length
     const targets: Box[] = own
-      ? [0, 1].map((i) => ({ x: clampX(g, sx + tside * (36 + i * 40)) - 15, y: g.floorY - 20, w: 30, h: 20 }))
-      : crates.slice().sort((a, b) => Math.abs(a.x - sx) - Math.abs(b.x - sx)).slice(0, 2)
+      ? [0, 1, 2].map((i) => ({ x: clampX(g, sx + crateSide * (z(40) + i * z(44))) - 20, y: g.floorY - 26, w: 40, h: 26 }))
+      : open.slice().sort((a, b) => Math.abs(a.x - sx) - Math.abs(b.x - sx))
+    if (targets.length < 2) return null
     const colors = [0, 1, 2].map(() => pickOf(c.rng, SPINES))
-    const fly = (i: number, target: Box, bonk: boolean): Step => {
+    const bonk = c.rng() < 0.3
+    // where to stand to toss into a crate: a little way off, so the book flies
+    const tossFrom = (k: Box): number => clampX(g, k.x + k.w / 2 - crateSide * z(40))
+    const landed = (i: number) => (c2: Ctx) => c2.s.props.find((p) => p.n === i + 100)
+    /** The book flies from its paw, tumbling, into crate k: over the rim, a bounce, and down, its top sticking out. */
+    const fly = (i: number, k: Box): Step => {
       let from: [number, number] = [0, 0]
+      const rim = k.y + 1
+      const cxk = Math.round(k.x + k.w / 2 + (i % 2 ? -6 : 6))
       return {
-        ms: 600,
+        ms: 1100,
         enter: (c2) => {
-          from = [c2.s.x + c2.s.face * 18, c2.s.y - 44]
+          from = [c2.s.x + c2.s.face * z(18), c2.s.y - z(44)]
           c2.s.held = []
-          c2.s.props.push({ k: 'flatBook', x: from[0], y: from[1], w: 18, color: colors[i], n: i + 100 })
+          c2.s.props.push({ k: 'flatBook', x: from[0], y: from[1], w: 22, h: 6, color: colors[i], n: i + 100 })
         },
-        at: (c2, _t, u) => {
-          const b = c2.s.props.find((p) => p.n === i + 100)
+        at: (c2, t, u) => {
+          const b = landed(i)(c2)
           if (!b) return
-          const to: [number, number] = bonk ? [c2.s.x - 9, c2.s.y - TALL - 4] : [target.x + target.w / 2 - 9, target.y - 4]
-          b.x = Math.round(lerp(from[0], to[0], u))
-          b.y = Math.round(lerp(from[1], to[1], u) - 40 * u * (1 - u))
-          if (u >= 1 && !bonk) c2.s.props = c2.s.props.filter((p) => p !== b)
+          if (u < 0.55) {
+            // up and over, turning end over end
+            const v = u / 0.55
+            const peak = Math.min(from[1], rim) - 30
+            const x = lerp(from[0], cxk, v)
+            const y = (1 - v) * (1 - v) * from[1] + 2 * v * (1 - v) * peak + v * v * (rim - 22)
+            const spin = Math.floor(t / 90) % 2
+            Object.assign(b, spin ? { k: 'spine', w: 7, h: 22, x: Math.round(x - 3), y: Math.round(y) } : { k: 'flatBook', w: 22, h: 6, x: Math.round(x - 11), y: Math.round(y + 8) })
+            b.clip = undefined
+            return
+          }
+          // into the crate on its end: in, a bounce, and down to rest with its top showing
+          b.k = 'spine'
+          b.w = 7
+          b.h = 22
+          b.x = cxk - 3
+          b.clip = rim
+          const v = (u - 0.55) / 0.45
+          const dip = v < 0.35 ? lerp(rim - 22, rim - 6, v / 0.35) : v < 0.6 ? lerp(rim - 6, rim - 13, (v - 0.35) / 0.25) : lerp(rim - 13, rim - 8, Math.min(1, (v - 0.6) / 0.25))
+          b.y = Math.round(dip)
         }
       }
     }
-    const one = (i: number): Step[] => {
-      const target = targets[i % targets.length]
-      const bonk = i === 2
-      return [
-        face(tside === 1 ? -1 : 1),
-        pose(500, { body: 'reach', head: 'up', tail: 'auto' }),
-        pose(500, { body: 'carry', head: 'auto', held: [book(colors[i], 'chest')] }),
-        pose(1200, { body: 'carry', head: 'squint', held: [book(colors[i], 'chest')] }, (c2, t) => (c2.s.fx = t > 500 ? [mark(c2, '?')] : [])),
-        face(target.x > sx ? 1 : -1),
-        pose(400, { body: 'toss', head: 'shut', held: [book(colors[i], '2')] }),
-        fly(i, target, bonk),
-        ...(bonk
-          ? [
-              pose(1600, { body: 'stand', head: 'dizzy' }, (c2: Ctx, t: number) => {
-                c2.s.headDy = t < 200 ? 2 : 0
-                c2.s.fx = [{ k: 'stars', x: c2.s.x, y: headTop(c2) - 4, n: Math.floor(t / 150) }]
-              }),
-              now((c2: Ctx) => (c2.s.props = c2.s.props.filter((p) => p.n !== i + 100))),
-              walk(clampX(g, target.x + target.w / 2 - (target.x > sx ? 22 : -22)), WALK, { carry: true }),
-              face(target.x > sx ? 1 : -1),
-              pose(600, { body: 'front', head: 'shut', held: [book(colors[i], '2')] }),
-              pose(300, { body: 'stand', head: 'auto', held: [] }),
-              walk(sx, WALK)
-            ]
-          : [
-              pose(700, { body: 'stand', head: 'happy' }, (c2: Ctx, t: number) => {
-                c2.s.fx = [sparkleAt(target.x + target.w / 2, target.y - 6, t)]
-              })
-            ])
-      ]
-    }
+    const take = (i: number): Step[] => [
+      later((c2) => (Math.abs(c2.s.x - sx) > 1 ? [walk(sx, WALK)] : [])),
+      face(crateSide === 1 ? -1 : 1),
+      pose(500, { body: 'front', head: 'side', tail: 'auto' }),
+      pose(500, { body: 'carry', head: 'auto', held: [book(colors[i], 'chest')] })
+    ]
+    const toss = (i: number, k: Box): Step[] => [
+      walk(tossFrom(k), WALK, { carry: true }),
+      face(k.x + k.w / 2 > tossFrom(k) ? 1 : -1),
+      pose(400, { body: 'toss', head: 'shut', held: [book(colors[i], '2')] }),
+      fly(i, k),
+      pose(300, { body: 'stand', head: 'auto' })
+    ]
+    const [A, B, C] = [targets[0], targets[1], targets[2] ?? targets[0]]
+    // the second book: in the wrong crate, then fished out and put right
+    const oops: Step[] = [
+      ...take(1),
+      pose(900, { body: 'carry', head: 'autoRead', held: [book(colors[1], 'chest', { open: true })] }),
+      ...toss(1, B),
+      nod(700),
+      // ...wait
+      pose(1200, { body: 'stand', head: 'squint' }, (c2, t) => (c2.s.fx = t > 500 ? [mark(c2, '?')] : [])),
+      notice(),
+      walk(clampX(g, B.x + B.w / 2 - crateSide * z(10)), HURRY),
+      face(crateSide),
+      // a hop to reach in
+      pose(300, { body: 'crouch', head: 'up' }),
+      {
+        ms: 500,
+        at: (c2, _t, u) => {
+          c2.s.body = 'armsUp'
+          c2.s.head = 'up'
+          c2.s.dy = -Math.round(Math.max(0, B.y - 6 - (g.floorY - TALL - 4)) * Math.sin(Math.PI * u) + 4 * Math.sin(Math.PI * u))
+          if (u > 0.45) {
+            c2.s.props = c2.s.props.filter((p) => p.n !== 101)
+            c2.s.held = [book(colors[1], 'chest')]
+          }
+        }
+      },
+      pose(300, { body: 'crouch', head: 'squint', held: [book(colors[1], '2')] }, (c2) => (c2.s.dy = 0)),
+      pose(900, { body: 'carry', head: 'squint', held: [book(colors[1], 'chest')] }, (c2, t) => (c2.s.headDy = Math.floor(t / 300) % 2)),
+      ...toss(1, C),
+      pose(800, { body: 'thumbs', head: 'happy' }, (c2, t) => (c2.s.fx = [sparkleAt(C.x + C.w / 2, C.y - 10, t)]))
+    ]
+    const last: Step[] = bonk
+      ? [
+          ...take(2),
+          pose(700, { body: 'carry', head: 'squint', held: [book(colors[2], 'chest')] }),
+          // straight up... and down on its head
+          pose(400, { body: 'toss', head: 'up', held: [book(colors[2], '2')] }),
+          {
+            ms: 700,
+            enter: (c2) => {
+              c2.s.held = []
+              c2.s.props.push({ k: 'flatBook', x: c2.s.x - 11, y: c2.s.y - TALL - 10, w: 22, h: 6, color: colors[2], n: 102 })
+            },
+            at: (c2, _t, u) => {
+              const b = landed(2)(c2)
+              if (b) b.y = Math.round(c2.s.y - TALL - 10 - 34 * Math.sin(Math.PI * u))
+            }
+          },
+          pose(1400, { body: 'stand', head: 'dizzy' }, (c2: Ctx, t: number) => {
+            c2.s.headDy = t < 200 ? 2 : 0
+            c2.s.fx = [{ k: 'stars', x: c2.s.x, y: headTop(c2) - 4, n: Math.floor(t / 150) }]
+            const b = landed(2)(c2)
+            if (b && t > 250) c2.s.props = c2.s.props.filter((p) => p !== b)
+            if (t > 250) c2.s.held = [book(colors[2], 'chest')]
+          }),
+          ...toss(2, A)
+        ]
+      : [...take(2), pose(600, { body: 'carry', head: 'shut', held: [book(colors[2], 'chest')] }), ...toss(2, A)]
     return [
       getDown(),
       ...(own
         ? [
-            walk(clampX(g, targets[0].x + 15 + tside * 30), WALK),
+            walk(clampX(g, targets[0].x + 20 + crateSide * z(30)), WALK),
             now((c2: Ctx) => targets.forEach((t) => c2.s.props.push({ k: 'crate', x: t.x, y: g.floorY, w: t.w, h: t.h }))),
             pose(500, { body: 'stand', head: 'shut' })
           ]
         : []),
-      walk(sx, WALK),
-      ...one(0),
-      ...one(1),
-      ...one(2),
+      ...take(0),
+      pose(1300, { body: 'carry', head: 'squint', held: [book(colors[0], 'chest')] }, (c2, t) => (c2.s.fx = t > 500 ? [mark(c2, '?')] : [])),
+      pose(400, { body: 'carry', head: 'happy', held: [book(colors[0], 'chest')] }, (c2) => (c2.s.fx = [mark(c2, '!', YELLOW)])),
+      ...toss(0, A),
+      pose(600, { body: 'stand', head: 'happy' }, (c2, t) => (c2.s.fx = [sparkleAt(A.x + A.w / 2, A.y - 10, t)])),
+      ...oops,
+      ...last,
       nod(),
-      now(drop('crate'))
+      // the books stay in their crates for a moment, then the shelf takes over
+      pose(1500, { body: 'stand', head: 'auto' }),
+      now((c2) => (c2.s.props = c2.s.props.filter((p) => !(p.n !== undefined && p.n >= 100) && p.k !== 'crate')))
     ]
   }
+}
+
+/** Clicked twice: a wave, or, with a book in its paws, it holds the book out to you. */
+export function hello(c: Ctx, held: Held | null): Step[] {
+  void c
+  if (held && held.k === 'book') {
+    const b: Held = { ...held, open: false, flip: false, at: 'chest' }
+    return [
+      pose(500, { body: 'carry', head: 'side', tail: 'auto', held: [b] }),
+      // for you?
+      pose(1600, { body: 'thumbs', head: 'happy', tail: 'wag', held: [{ ...b, at: '2' }] }, (c2, t) => {
+        c2.s.body = 'front'
+        c2.s.tail = Math.floor(t / 300) % 2 ? 'wag' : 'up'
+        c2.s.headDy = t > 300 && t < 700 ? 1 : 0
+        c2.s.fx = [sparkleAt(c2.s.x + c2.s.face * z(28), c2.s.y - z(30), t, 200)]
+      }),
+      pose(700, { body: 'carry', head: 'shut', held: [b] }, (c2) => (c2.s.fx = [])),
+      pose(400, { body: 'stand', head: 'auto', held: [] })
+    ]
+  }
+  return [
+    pose(1600, { body: 'wave1', head: 'happy', tail: 'wag' }, (c2, t) => {
+      const k = Math.floor(t / 230) % 2
+      c2.s.body = k ? 'wave2' : 'wave1'
+      c2.s.tail = Math.floor(t / 300) % 2 ? 'wag' : 'up'
+      c2.s.fx = t > 300 ? [{ k: 'glyph', s: '♥', x: c2.s.x + c2.s.face * z(14) - 3, y: c2.s.y - TALL - 14 - (Math.floor(t / 400) % 2) * 2, color: '#ff77a8' }] : []
+    }),
+    pose(500, { body: 'stand', head: 'shut' }, (c2) => (c2.s.fx = [])),
+    pose(300, { body: 'stand', head: 'auto' })
+  ]
 }
 
 // ---------- reactions ----------
@@ -1030,33 +1171,33 @@ export const REACTIONS: Record<RaccoonEvent, Plan> = {
     const color = pickOf(c.rng, SPINES)
     const color2 = pickOf(c.rng, SPINES)
     if (!cart || cart.w < 30 || cart.h < 20) {
-      return [getDown(), notice(), pose(1800, { body: 'armsUp', head: 'happy', held: [book(color, 'chest')] }, (c2, t) => (c2.s.fx = [sparkleAt(c2.s.x, c2.s.y - 64, t)]))]
+      return [getDown(), notice(), pose(1800, { body: 'armsUp', head: 'happy', held: [book(color, 'chest')] }, (c2, t) => (c2.s.fx = [sparkleAt(c2.s.x, c2.s.y - z(64), t)]))]
     }
     const cx = clampX(c.g, cart.x + cart.w / 2)
     const right = cart.x + cart.w + HALF + 4 <= c.g.width - HALF
-    const px = right ? cart.x + cart.w + 16 : cart.x - 16
+    const px = right ? cart.x + cart.w + z(16) : cart.x - z(16)
     const rim = cart.y + 2
     return [
       getDown(),
       notice(),
       walk(px, HURRY),
       face(right ? -1 : 1),
-      hop(cx, rim, 16),
+      hop(cx, rim, z(16)),
       now((c2) => {
         c2.s.clip = rim
-        c2.s.y = rim + 14
+        c2.s.y = rim + z(14)
       }),
       pose(1300, { body: 'armsUp', head: 'happy', held: [book(color, 'chest')] }, (c2, t) => {
         c2.s.dy = t < 200 ? -4 : 0
-        c2.s.fx = [sparkleAt(c2.s.x, c2.s.y - 64, t)]
+        c2.s.fx = [sparkleAt(c2.s.x, c2.s.y - z(64), t)]
       }),
-      pose(500, { body: 'stand', head: 'auto', held: [] }, (c2) => (c2.s.y = rim + 30)),
+      pose(500, { body: 'stand', head: 'auto', held: [] }, (c2) => (c2.s.y = rim + z(30))),
       pose(1300, { body: 'hold2', head: 'side', held: [book(color2, '1'), book(color, '2')] }, (c2, t) => {
-        c2.s.y = rim + 14
+        c2.s.y = rim + z(14)
         c2.s.dy = t < 200 ? -4 : 0
-        c2.s.fx = [sparkleAt(c2.s.x + 10, c2.s.y - 62, t, 180)]
+        c2.s.fx = [sparkleAt(c2.s.x + z(10), c2.s.y - z(62), t, 180)]
       }),
-      pose(900, { body: 'stand', head: 'shut', held: [] }, (c2) => (c2.s.y = rim + 16)),
+      pose(900, { body: 'stand', head: 'shut', held: [] }, (c2) => (c2.s.y = rim + z(16))),
       getDown()
     ]
   },
@@ -1069,7 +1210,7 @@ export const REACTIONS: Record<RaccoonEvent, Plan> = {
     pose(1900, { body: 'thumbs', head: 'happy', tail: 'wag' }, (c, t) => {
       c.s.dy = t < 150 ? -2 : 0
       c.s.tail = Math.floor(t / 300) % 2 ? 'wag' : 'up'
-      c.s.fx = [sparkleAt(c.s.x + c.s.face * 18, c.s.y - 40, t)]
+      c.s.fx = [sparkleAt(c.s.x + c.s.face * z(18), c.s.y - z(40), t)]
     }),
     pose(400, { body: 'stand', head: 'auto' })
   ],
@@ -1121,7 +1262,7 @@ export const REACTIONS: Record<RaccoonEvent, Plan> = {
       pose(2400, { body: 'wrist2', head: 'shut', held: [book(color, '1', { stamped: true }), { k: 'stamp', at: '2' }] }, (c2, t) => {
         c2.s.dx = t < 100 ? c2.s.face : 0
         c2.s.fx = [{ k: 'text', s: 'WITHDRAWN', x: Math.round(Math.max(46, Math.min(c2.g.width - 46, c2.s.x))), y: c2.s.y - TALL - 24, color: RED }]
-        if (t < 300) c2.s.fx.push({ k: 'lines', x: c2.s.x + c2.s.face * 6, y: c2.s.y - 16 })
+        if (t < 300) c2.s.fx.push({ k: 'lines', x: c2.s.x + c2.s.face * z(6), y: c2.s.y - z(16) })
       }),
       cycle(1400, 220, [{ head: 'side' }, { head: 'back' }], { body: 'stand', held: [] }),
       pose(400, { body: 'stand', head: 'auto' })
@@ -1138,11 +1279,11 @@ export const REACTIONS: Record<RaccoonEvent, Plan> = {
       notice(),
       later((c2) => {
         // the robot waits by the cart (or right here); the raccoon stands a little way off
-        rx = cart ? cart.x + cart.w + 14 : c2.s.x + c2.s.face * 40
+        rx = cart ? cart.x + cart.w + z(14) : c2.s.x + c2.s.face * z(40)
         rx = Math.max(12, Math.min(g.width - 12, rx))
         const side = c2.s.x <= rx ? -1 : 1
-        let x = rx + side * 40
-        if (x < HALF || x > g.width - HALF) x = rx - side * 40
+        let x = rx + side * z(40)
+        if (x < HALF || x > g.width - HALF) x = rx - side * z(40)
         if (!cart && Math.abs(x - c2.s.x) < 6) return []
         return [walk(clampX(g, x), HURRY)]
       }),
@@ -1154,7 +1295,7 @@ export const REACTIONS: Record<RaccoonEvent, Plan> = {
       pose(500, { body: 'stand', head: 'side', tail: 'auto' }, (c2, t) => (c2.s.fx = [sparkleAt(rx, g.floorY - 14, t, 120)])),
       ...[0, 1, 2].flatMap((i) => [
         pose(1100, { body: i === 1 ? 'point' : 'stand', head: 'side' }, (c2, t) => {
-          c2.s.fx = [{ k: 'bubble', x: c2.s.x + c2.s.face * 6, y: c2.s.y - TALL - 22, n: Math.floor(t / 300) }]
+          c2.s.fx = [{ k: 'bubble', x: c2.s.x + c2.s.face * z(6), y: c2.s.y - TALL - 22, n: Math.floor(t / 300) }]
         }),
         pose(1100, { body: 'stand', head: i === 2 ? 'shut' : 'auto' }, (c2, t) => {
           const r = c2.s.props.find((p) => p.k === 'robot')
@@ -1176,17 +1317,24 @@ export const REACTIONS: Record<RaccoonEvent, Plan> = {
     const wrist = [cycle(1800, 220, [{ body: 'wrist1' }, { body: 'wrist2' }], { head: 'side', tail: 'auto' }), pose(500, { body: 'stand', head: 'auto' })]
     if (!signs.length) return [getDown(), ...wrist]
     const sg = signs.reduce((a, b) => (Math.abs(a.x + a.w / 2 - c.s.x) <= Math.abs(b.x + b.w / 2 - c.s.x) ? a : b))
-    // stand beside the sign and tap its edge, as low on it as it can
-    const leftEdge = Math.abs(c.s.x - sg.x) <= Math.abs(c.s.x - (sg.x + sg.w)) && sg.x - FWD - HALF >= 0
-    const tx = leftEdge ? sg.x - 1 : sg.x + sg.w
-    const ty = Math.max(sg.y + 2, Math.min(sg.y + sg.h - 2, g.floorY - FWD))
+    // a sign out of reach is a card high on a stack end: tap the stack end at paw height, under it
+    const high = g.floorY - (sg.y + sg.h) > REACH_UP + 8
+    const end = high ? g.bookcaseTops.find((t) => t.x0 <= sg.x + sg.w / 2 && t.x1 >= sg.x + sg.w / 2) : undefined
+    const [ex0, ex1] = end ? [end.x0, end.x1] : [sg.x, sg.x + sg.w]
+    // stand beside it and tap its edge, as low on it as it can
+    const leftEdge = Math.abs(c.s.x - ex0) <= Math.abs(c.s.x - ex1) && ex0 - FWD - HALF >= 0
+    const tx = leftEdge ? ex0 - 1 : ex1
+    const ty = high ? g.floorY - FWD : Math.max(sg.y + 2, Math.min(sg.y + sg.h - 2, g.floorY - FWD))
     const spot = reachSpot(c, tx, ty, false)
     return [
       notice(),
       goTo(spot.x, spot.y, HURRY),
       face(spot.face),
-      cycle(1500, 250, [{ body: 'front' }, { body: 'stand' }], { head: 'side', tail: 'auto' }, (c2, t) => {
-        c2.s.fx = Math.floor(t / 250) % 2 === 0 ? [sparkleAt(Math.round(tx), Math.round(ty), t, 250)] : []
+      cycle(1500, 250, [{ body: 'front' }, { body: 'stand' }], { head: high ? 'up' : 'side', tail: 'auto' }, (c2, t) => {
+        const on = Math.floor(t / 250) % 2 === 0
+        c2.s.fx = on ? [sparkleAt(Math.round(tx), Math.round(ty), t, 250)] : []
+        // and the card up there twinkles back
+        if (high) c2.s.fx.push(sparkleAt(Math.round(sg.x + sg.w / 2), Math.round(sg.y + sg.h + 4), t + 125, 250))
       }),
       turn(),
       ...wrist,
@@ -1217,14 +1365,17 @@ export const REACTIONS: Record<RaccoonEvent, Plan> = {
 function enter(c: Ctx): Step[] {
   const g = c.g
   const d = g.door
-  const settle = (x: number): Step[] => [walk(clampX(g, x), WALK), pose(700, { body: 'stand', head: 'side' }), pose(500, { body: 'stand', head: 'auto' })]
+  const settle = (x: number): Step[] => [walk(clearSpot(g, x) ?? clampX(g, x), WALK), pose(700, { body: 'stand', head: 'side' }), pose(500, { body: 'stand', head: 'auto' })]
   if (!d) {
-    const target = clampX(g, Math.max(c.rugX, (g.cart ? g.cart.x + g.cart.w : 0) + 40))
+    const target = clearSpot(g, Math.max(c.rugX, (g.cart ? g.cart.x + g.cart.w : 0) + 40)) ?? clampX(g, c.rugX)
     return [
       now((c2) => {
-        Object.assign(c2.s, { x: -HALF * 2, y: g.floorY, face: 1, off: true, clip: null, clipX: null, props: [], held: [] })
+        Object.assign(c2.s, { x: -HALF - 4, y: g.floorY, face: 1, off: true, clip: null, clipX: null, props: [], held: [] })
       }),
-      walk(target, WALK, { free: true }),
+      // briskly in past the edge, then an amble
+      walk(HALF + 2, HURRY, { free: true }),
+      now((c2) => (c2.s.off = false)),
+      walk(target, WALK),
       now((c2) => (c2.s.off = false)),
       pose(600, { body: 'stand', head: 'side' }),
       turn(),
@@ -1240,7 +1391,7 @@ function enter(c: Ctx): Step[] {
   const inner: [number, number] = [d.x + 3, d.x + d.w - 4]
   const sill = Math.min(g.floorY, d.y + d.h)
   const cx = Math.round(d.x + d.w / 2)
-  const out = clampX(g, intoRoom === 1 ? d.x + d.w + 30 : d.x - 30)
+  const out = clampX(g, intoRoom === 1 ? d.x + d.w + z(30) : d.x - z(30))
   const door = (c2: Ctx): Prop | undefined => c2.s.props.find((p) => p.k === 'door')
   const opening = (n: number): [number, number] => {
     const lw = Math.max(3, Math.round((d.w - 6) * (1 - n)))
@@ -1322,7 +1473,7 @@ export function dropKeys(): Step[] {
   let kx = 0
   return [
     now((c) => {
-      kx = Math.max(8, Math.min(c.g.width - 8, c.s.x + c.s.face * 14))
+      kx = Math.max(8, Math.min(c.g.width - 8, c.s.x + c.s.face * z(14)))
       c.s.props.push({ k: 'keys', x: kx, y: c.g.floorY })
     }),
     pose(900, { body: 'stand', head: 'wide', tail: 'up', jingle: true }, (c, t) => {
@@ -1332,7 +1483,7 @@ export function dropKeys(): Step[] {
     }),
     pose(700, { body: 'crouch', head: 'read', jingle: false }),
     now((c) => (c.s.props = c.s.props.filter((p) => p.k !== 'keys'))),
-    pose(700, { body: 'stand', head: 'shut', jingle: true }, (c, t) => (c.s.fx = [sparkleAt(c.s.x + c.s.face * 8, c.s.y - 12, t, 150)])),
+    pose(700, { body: 'stand', head: 'shut', jingle: true }, (c, t) => (c.s.fx = [sparkleAt(c.s.x + c.s.face * z(8), c.s.y - z(12), t, 150)])),
     pose(300, { body: 'stand', head: 'auto', jingle: false })
   ]
 }
