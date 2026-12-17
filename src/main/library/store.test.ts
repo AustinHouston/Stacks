@@ -7,16 +7,17 @@ import { sha256 } from './fsutil'
 import { Session } from './session'
 import { initLibrary, Library } from './store'
 
-/** A one-page PDF whose text is `text` (enough for pdf.js to read). */
-function makePdf(text: string, info = ''): Buffer {
+/** A one-page PDF whose text is `text` (enough for pdf.js to read); with `cover`, a blank page comes first. */
+function makePdf(text: string, info = '', cover = false): Buffer {
   const stream = `BT /F1 12 Tf 72 720 Td (${text}) Tj ET`
   const objs = [
     '<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    cover ? '<< /Type /Pages /Kids [7 0 R 3 0 R] /Count 2 >>' : '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
     '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
     `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
-    `<< ${info} >>`
+    `<< ${info} >>`,
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>'
   ]
   let out = '%PDF-1.4\n'
   const offs: number[] = []
@@ -126,6 +127,28 @@ describe('Library', () => {
     const r = await lib.addFiles([p])
     expect(r).toEqual({ ok: true, keys: [], duplicates: ['lecun2015deep'] })
     expect(lib.get('lecun2015deep').pdf?.pages).toBe(1)
+  })
+
+  it('attaches a PDF without an identifier to the paper whose title and author are on its first page with text', async () => {
+    const lib = await newLib()
+    await lib.addText(`@book{Egerton2011, author = {Egerton, R.F.}, title = {Electron Energy-Loss Spectroscopy in the Electron Microscope}, publisher = {Springer US}, year = {2011}}`)
+    const p = join(dir, 'egerton.pdf')
+    // A scanned cover (no text), then the title page.
+    await writeFile(p, makePdf('R.F. Egerton  Electron Energy-Loss Spectroscopy in the Electron Microscope  Third Edition', '', true))
+    const r = await lib.addFiles([p])
+    expect(r).toEqual({ ok: true, keys: [], duplicates: ['Egerton2011'] })
+    expect(lib.get('Egerton2011').pdf?.pages).toBe(2)
+    expect(lib.list()).toHaveLength(1)
+  })
+
+  it('does not attach a PDF to a paper whose author is not on the page, or that already has a PDF', async () => {
+    const lib = await newLib()
+    await lib.addText(`@article{Smith2020, author = {Smith, Jane}, title = {A long enough title about electron energy loss}, year = {2020}}`)
+    const p = join(dir, 'other.pdf')
+    await writeFile(p, makePdf('A long enough title about electron energy loss  by J. Doe'))
+    const r = await lib.addFiles([p])
+    expect(r.ok && r.keys.length).toBe(1)
+    expect(lib.get('Smith2020').pdf).toBeUndefined()
   })
 
   it('files a dropped PDF straight into a collection, and adds an existing paper to it', async () => {

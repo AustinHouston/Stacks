@@ -8,8 +8,11 @@ export interface PdfMeta {
   title?: string
   author?: string
   id: RefId | null
-  firstPage: string // text of page 1, for the cache and for a title guess
+  firstPage: string // text of page 1 (or of the first page with text), for the cache and for a title guess
 }
+
+const FIRST_PAGES = 6 // how far to look for a page with text
+const MIN_TEXT = 80 // letters that make a page more than a cover or a stray page number
 
 type PdfJs = typeof import('pdfjs-dist/legacy/build/pdf.mjs')
 let pdfjs: Promise<PdfJs> | null = null
@@ -46,9 +49,13 @@ export async function readPdfMeta(bytes: Uint8Array): Promise<PdfMeta> {
       const info = (md?.info ?? {}) as { Title?: string; Author?: string }
       if (typeof info.Title === 'string' && info.Title.trim()) out.title = info.Title.trim()
       if (typeof info.Author === 'string' && info.Author.trim()) out.author = info.Author.trim()
-      const page = await doc.getPage(1)
-      const tc = await page.getTextContent()
-      out.firstPage = tc.items.map((i) => ('str' in i ? i.str + (i.hasEOL ? '\n' : ' ') : '')).join('')
+      // A scanned cover or a blank page has no text: read on to the first page that has some (a book's
+      // title page), within the first few.
+      for (let n = 1; n <= Math.min(FIRST_PAGES, doc.numPages); n++) {
+        const tc = await (await doc.getPage(n)).getTextContent()
+        out.firstPage = tc.items.map((i) => ('str' in i ? i.str + (i.hasEOL ? '\n' : ' ') : '')).join('')
+        if (out.firstPage.replace(/\s+/g, '').length >= MIN_TEXT) break
+      }
       out.id ??= idFromPageText(out.firstPage)
     } finally {
       await task.destroy()

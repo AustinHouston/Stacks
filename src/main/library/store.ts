@@ -12,7 +12,7 @@ import {
   serializeHighlights, serializeItem, serializeLibraryFile
 } from './format'
 import { copyAtomic, exists, readText, sha256File, TMP_PREFIX, writeAtomic } from './fsutil'
-import { parseFileName, plausibleAuthors, plausibleTitle, searchCrossref, tidyCaps } from './identify'
+import { parseFileName, plausibleAuthors, plausibleTitle, searchCrossref, squash, tidyCaps, titleOnPage } from './identify'
 import { arxivBase, parseIds, type RefId } from './ids'
 import { makeKey, slugId } from './keys'
 import { lookUpRef, type Fetch } from './lookup'
@@ -68,7 +68,8 @@ export async function peekLibrary(root: string): Promise<LibraryInfo | null> {
 type Prepared =
   // `ref` is set when the metadata is trustworthy: looked up from the PDF's own DOI/arXiv ID, or a search hit whose title is on the page.
   // `unsure`: the found record's year isn't borne out (another edition?), so it waits in the Inbox to be checked.
-  | { kind: 'pdf'; path: string; hash: string; size: number; meta: PdfMeta; ref?: Ref; unsure?: boolean; error?: string }
+  // `match`: the key of a paper already here without a PDF whose title and first author are on the PDF's first page.
+  | { kind: 'pdf'; path: string; hash: string; size: number; meta: PdfMeta; ref?: Ref; unsure?: boolean; error?: string; match?: string }
   | { kind: 'refs'; path: string; refs: Ref[] }
   | { kind: 'error'; error: string }
 
@@ -515,6 +516,10 @@ export class Library {
             } else error = got.error
           }
         } else if (!meta.id) {
+          // A paper already here without its PDF (imported from BibTeX, say) needs no search: a search could
+          // find another edition and add it as a new paper.
+          const match = this.matchOnPage(meta.firstPage)
+          if (match) return { kind: 'pdf', path, hash, size: bytes.length, meta, match: match.key }
           const found = await this.identify(meta, path)
           ref = found?.ref
           unsure = !!found?.unsure
@@ -539,7 +544,8 @@ export class Library {
     const pdf: PdfRef = { hash: p.hash, size: p.size, ...(p.meta.pages ? { pages: p.meta.pages } : {}) }
     const fields = p.ref ? refToItem(p.ref) : null
     // The paper is already here without this PDF (added by DOI, say): give it the PDF.
-    const existing = (fields && this.findByFields(fields)) || (p.meta.id && this.findById(p.meta.id))
+    const matched = p.match ? this.items.get(p.match) : undefined
+    const existing = (fields && this.findByFields(fields)) || (p.meta.id && this.findById(p.meta.id)) || (matched && !matched.pdf ? matched : undefined) || (!fields ? this.matchOnPage(p.meta.firstPage) : undefined)
     if (existing) {
       if (!existing.pdf) {
         await this.storePdf(p.path, p.hash)
@@ -554,6 +560,23 @@ export class Library {
     r.keys.push(item.key)
     if (!fields || p.unsure) r.unverified.add(item.key)
     if (p.error) r.errors.push(`${basename(p.path)} was added, but its details couldn’t be filled in: ${p.error}`)
+  }
+
+  /**
+   * A paper already in the library without a PDF whose title is printed on this PDF's first page (with text),
+   * with its first author's name there too; a short title also needs its year there. Only one clear match counts.
+   */
+  matchOnPage(firstPage: string): Item | undefined {
+    if (!firstPage.trim()) return undefined
+    const head = firstPage.slice(0, 4000)
+    const page = squash(head)
+    const hits = this.list().filter((i) => {
+      if (i.pdf || !i.title || !titleOnPage(i.title, firstPage)) return false
+      const family = squash(i.authors[0]?.family ?? '')
+      if (family.length < 2 || !page.includes(family)) return false
+      return squash(i.title).length >= 30 || (!!i.year && head.includes(String(i.year)))
+    })
+    return hits.length === 1 ? hits[0] : undefined
   }
 
   /**
