@@ -77,7 +77,7 @@ class Peek {
   }
 
   private applyTheme(): void {
-    const dark = theme().dark && localStorage.getItem('stacks.reader.invert') !== '0'
+    const dark = theme().dark && localStorage.getItem('stacks.reader.invert') === '1'
     this.el?.classList.toggle('rd-invert', dark)
   }
 

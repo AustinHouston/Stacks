@@ -64,6 +64,8 @@ const rgba = (c: RGB, a: number): string => `rgba(${c[0]},${c[1]},${c[2]},${a})`
 interface Tones {
   dark: boolean
   night: boolean
+  /** A dark theme by day: the windows show dusk (a deep sky, the first stars), never daylight. */
+  dusk: boolean
   wall: string
   wallHi: string
   wallLo: string
@@ -174,10 +176,13 @@ function tones(pal: PixelPalette, night = false): Tones {
   const k = (c: RGB): string => hex(dark ? mix(c, [26, 20, 28], 0.14) : c)
   const daySky: RGB[] = [[104, 160, 212], [146, 192, 228], [200, 224, 238]]
   const nightSky: RGB[] = [[18, 22, 48], [28, 38, 74], [44, 56, 98]]
-  const sky = (night ? nightSky : daySky).map((c) => hex(dark && !night ? mix(c, [40, 52, 72], 0.3) : c)) as [string, string, string]
+  const duskSky: RGB[] = [[26, 30, 64], [54, 50, 92], [118, 80, 96]]
+  const dusk = dark && !night
+  const sky = (night ? nightSky : dusk ? duskSky : daySky).map(hex) as [string, string, string]
   const t: Tones = {
     dark,
     night,
+    dusk,
     wall: hex(wall),
     wallHi: hex(mix(wall, WHITE, dark ? 0.06 : 0.14)),
     wallLo: hex(mix(wall, BLACK, dark ? 0.18 : 0.08)),
@@ -210,12 +215,12 @@ function tones(pal: PixelPalette, night = false): Tones {
     brassHi: k([242, 210, 128]),
     brassLo: k([136, 96, 38]),
     sky,
-    skyHi: night ? '#3c4c84' : hex(dark ? mix([228, 240, 248], [40, 52, 72], 0.3) : [228, 240, 248]),
-    cloud: hex(dark && !night ? mix([246, 248, 250], [40, 52, 72], 0.3) : [246, 248, 250]),
+    skyHi: night ? '#3c4c84' : dusk ? '#6a5a96' : hex([228, 240, 248]),
+    cloud: hex([246, 248, 250]),
     star: '#f4ecd0',
     moon: '#f6eecb',
-    tree: night ? '#10162c' : k([86, 132, 80]),
-    treeLo: night ? '#0b1022' : k([60, 102, 64]),
+    tree: night ? '#10162c' : dusk ? '#1a1a30' : k([86, 132, 80]),
+    treeLo: night ? '#0b1022' : dusk ? '#121226' : k([60, 102, 64]),
     red: k([150, 30, 38]),
     redHi: k([182, 54, 56]),
     redLo: k([118, 22, 34]),
@@ -380,13 +385,15 @@ function skyView(
     let c = y < b1 ? t.sky[0] : y < b2 ? t.sky[1] : t.sky[2]
     if (y === b1 && x & 1) c = t.sky[0]
     if (y === b2 && !(x & 1)) c = t.sky[1]
-    if (t.night) {
+    if (t.night || t.dusk) {
+      // At dusk only the brightest stars are out, high in the sky.
       const hs = hash(x * 7 + seed, y * 13)
-      if (y < b2 + 2 && hs < 0.018) c = hs < 0.004 ? t.moon : t.star
+      if (t.night ? y < b2 + 2 && hs < 0.018 : y < b1 + 1 && hs < 0.009) c = hs < 0.004 ? t.moon : t.star
     }
     return c
   })
-  if (!t.night) {
+  const day = !t.night && !t.dusk
+  if (day) {
     // two short glints across the glass
     for (const [ox, oy, n] of [[0.25, 0.55, 5], [0.62, 0.7, 3]]) {
       const sx = gx + Math.round(gw * ox)
@@ -394,7 +401,7 @@ function skyView(
       for (let i = 0; i < n; i++) if (inside(sx + i, sy - i)) p(sx + i, sy - i, 1, 1, t.skyHi)
     }
   }
-  if (t.night && moon) {
+  if (!day && moon) {
     const mx = gx + gw - 8
     const my = gy + 7
     runs(p, mx - 4, my - 4, 9, 9, (x, y) => {
@@ -404,7 +411,7 @@ function skyView(
       const bite = (dx + 2) * (dx + 2) + (dy - 1) * (dy - 1) <= 7
       return inMoon && !bite && inside(x, y) ? t.moon : null
     })
-  } else if (!t.night) {
+  } else if (day) {
     const cloud = (cx: number, cy: number): void => {
       const pts: [number, number, number][] = [[1, 0, 4], [0, 1, 7], [3, -1, 2]]
       for (const [ox, oy, w] of pts) for (let i = 0; i < w; i++) if (inside(cx + ox + i, cy + oy)) p(cx + ox + i, cy + oy, 1, 1, t.cloud)
@@ -939,7 +946,7 @@ export function windowProp(paint: Paint, pal: PixelPalette, b0: PropBox, night: 
   p(gx, meet, gw, 1, t.woodTop)
   p(gx, gy + Math.floor(gh / 4), gw, 1, t.wood)
   p(gx, gy + Math.floor((gh * 3) / 4), gw, 1, t.wood)
-  if (!night) {
+  if (!t.night && !t.dusk) {
     // glints on the glass
     p(gx + 2, gy + 2, 1, 3, t.skyHi)
     p(mid + 4, meet + 3, 1, 2, t.skyHi)

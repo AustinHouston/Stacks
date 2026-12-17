@@ -1,5 +1,5 @@
-// The reader: an item's PDF in the middle column, as calm as macOS Preview. A thin bar (sidebar,
-// title, page field, zoom, view options, markup, close), an optional sidebar, and the pages.
+// The reader: an item's PDF in the middle column, as calm as macOS Preview. A thin bar (back to the
+// library, sidebar, title, page field, zoom, view options, markup), an optional sidebar, and the pages.
 import './reader.css'
 import type { AppHost, Mountable } from '../contracts'
 import { authorShort, type Item } from '../../../shared/types'
@@ -34,7 +34,9 @@ class Reader implements Mountable {
   private saved: { key: string; page: number; stamped?: boolean } | null = null
   private sideOpen = localStorage.getItem('stacks.reader.sidebar') !== '0'
   private markupOpen = false
-  private invert = localStorage.getItem('stacks.reader.invert') !== '0'
+  // Dark pages invert the canvas, which also flips colour maps and micrographs, so they are off
+  // until the user turns them on (and then remembered).
+  private invert = localStorage.getItem('stacks.reader.invert') === '1'
   private els!: Record<'title' | 'meta' | 'page' | 'pages' | 'zoom' | 'markup' | 'markupBtn' | 'sideBtn' | 'invertBtn' | 'viewBtn' | 'empty' | 'main', HTMLElement>
 
   mount(el: HTMLElement, host: AppHost): void {
@@ -42,6 +44,7 @@ class Reader implements Mountable {
     this.root = h('div', { class: 'rd' })
     this.root.innerHTML = `
       <header class="rd-bar">
+        <button class="rd-btn rd-back" data-act="library" title="Back to the library (Esc)" aria-keyshortcuts="Escape">${icon('chevronLeft')}<span>Library</span></button>
         <button class="rd-btn" data-act="sidebar" title="Sidebar (⌥⌘1)" aria-label="Show sidebar" aria-pressed="false">${icon('sidebar')}</button>
         <div class="rd-title"><span class="rd-title-t"></span><span class="rd-title-m"></span></div>
         <div class="rd-pagefield" title="Go to page">
@@ -55,7 +58,6 @@ class Reader implements Mountable {
         <button class="rd-btn" data-act="view" title="View options" aria-label="View options" aria-haspopup="menu">${icon('page')}${icon('chevronDown')}</button>
         <button class="rd-btn" data-act="invert" title="Dark pages" aria-label="Dark pages" aria-pressed="false" hidden>${icon('invert')}</button>
         <button class="rd-btn" data-act="markup" title="Markup (⇧⌘A)" aria-label="Markup" aria-pressed="false">${icon('pen')}</button>
-        <button class="rd-btn" data-act="close" title="Close (Esc)" aria-label="Close the reader">${icon('close')}</button>
       </header>
       <div class="rd-markup" role="toolbar" aria-label="Markup" hidden></div>
       <div class="rd-main">
@@ -132,8 +134,10 @@ class Reader implements Mountable {
     }
   }
 
-  async open(key: string): Promise<void> {
+  /** Open an item's PDF: at `page` (1-based) if given, else where reading stopped last time. */
+  async open(key: string, page?: number): Promise<void> {
     if (this.key === key && this.view.doc) {
+      if (page) this.view.goTo(clamp(Math.round(page), 1, this.view.pageCount))
       this.scroller.focus({ preventScroll: true })
       return
     }
@@ -159,7 +163,7 @@ class Reader implements Mountable {
     this.root.classList.remove('loading')
     if (!doc) return this.showEmpty(item, error)
     this.els.pages.textContent = `/ ${doc.numPages}`
-    const start = clamp(item?.lastPage ?? 1, 1, doc.numPages)
+    const start = clamp(Math.round(page || item?.lastPage || 1), 1, doc.numPages)
     if (this.view.fit === 'none') this.view.fit = localStorage.getItem('stacks.reader.fit') === 'page' ? 'page' : 'width'
     await this.view.setDocument(doc, start)
     if (gen !== this.gen) return
@@ -212,7 +216,7 @@ class Reader implements Mountable {
         return this.applyInvert()
       case 'markup':
         return this.toggleMarkup()
-      case 'close':
+      case 'library':
         return this.leave()
     }
   }

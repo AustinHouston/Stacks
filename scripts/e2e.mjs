@@ -7,7 +7,7 @@
 // Offline by design: references come from BibTeX, PDFs are made here (no DOI), and Chromium's host resolver
 // is pointed at nothing, so lookups fail fast and the run never touches the network.
 //
-//   1. the library opens; the table counts every item; the Shelves hall has a stack per collection
+//   1. the library opens; the table counts every paper; the Shelves hall has a stack per collection
 //   2. dragging a book in a room writes the new `order` to collections.json
 //   3. dropping PDFs (on a room shelf, a stack end, the cart) copies them into files/, writes item.json and
 //      files them where they were dropped
@@ -309,7 +309,7 @@ async function main() {
 
   step('1. The library opens')
   check('seeded through IPC', same(seeded.added, [9, 4, 3, 3]), JSON.stringify(seeded.added))
-  check('the table counts every item', (await waitFor(`document.getElementById('count').textContent === '${TOTAL} items'`)) === true, await evaluate(`document.getElementById('count').textContent`))
+  check('the table counts every paper', (await waitFor(`document.getElementById('count').textContent === '${TOTAL} papers'`)) === true, await evaluate(`document.getElementById('count').textContent`))
   await evaluate(`document.getElementById('view-btn-shelves').click(), __e2e.frames()`)
   const hall = await waitFor(`__shelf.L?.kind === 'hall' && { stacks: __shelf.L.stacks.map(s => s.spec.name + ':' + s.spec.count), cart: __shelf.L.cart.count }`)
   check('the Shelves hall has a stack per collection and the cart', same(hall, { stacks: ['Optics:9', 'Detectors:4', 'Methods:3'], cart: 3 }), JSON.stringify(hall))

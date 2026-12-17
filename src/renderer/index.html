@@ -9,12 +9,16 @@
     <title>Stacks</title>
   </head>
   <body>
+    <h1 class="sr-only" id="lib-title">Stacks</h1>
     <header class="toolbar">
+      <button class="panel-toggle" id="toggle-sidebar" type="button" aria-controls="sidebar" aria-expanded="true" aria-label="Hide sidebar" title="Hide sidebar (⌥⌘S)">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.75" y="4.25" width="14.5" height="11.5" rx="2" /><path d="M7.75 4.25v11.5" /><path class="fill" d="M4.75 4.25h3v11.5h-3a2 2 0 0 1-2-2v-7.5a2 2 0 0 1 2-2Z" /></svg>
+      </button>
       <button class="lib-name" id="lib-name" title="Open another library">Stacks</button>
       <span class="spacer"></span>
       <div class="search">
         <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5" /><line x1="12.5" y1="12.5" x2="17" y2="17" /></svg>
-        <input id="search" type="search" placeholder="Search title, author, year, tag" aria-label="Search the library" />
+        <input id="search" type="search" placeholder="Search papers (⌘F)" aria-label="Search the library" />
       </div>
       <div class="seg" role="tablist" aria-label="View">
         <button role="tab" id="view-btn-table" aria-selected="true" title="Table (⌘1)">Table</button>
@@ -22,18 +26,23 @@
       </div>
       <span class="spacer"></span>
       <div id="quick-add"></div>
+      <button class="panel-toggle" id="toggle-inspector" type="button" aria-controls="inspector" aria-expanded="true" aria-label="Hide details" title="Hide details (⌥⌘I)">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.75" y="4.25" width="14.5" height="11.5" rx="2" /><path d="M12.25 4.25v11.5" /><path class="fill" d="M12.25 4.25h3a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-3Z" /></svg>
+      </button>
     </header>
     <main class="columns">
       <nav id="sidebar" aria-label="Library"></nav>
-      <section id="middle">
+      <section id="middle" aria-labelledby="middle-title">
+        <h2 class="sr-only" id="middle-title">Papers</h2>
         <div id="view-table" class="view"></div>
         <div id="view-shelves" class="view" hidden></div>
         <div id="view-reader" class="view" hidden></div>
         <div id="drop-hint" aria-live="polite"><strong></strong><span></span></div>
       </section>
-      <aside id="inspector" aria-label="Item details"></aside>
+      <h2 class="sr-only" id="inspector-title">Details</h2>
+      <aside id="inspector" aria-labelledby="inspector-title"></aside>
     </main>
-    <footer class="statusbar"><span id="status"></span><span class="spacer"></span><span id="count"></span><select id="theme-pick" aria-label="Theme"></select></footer>
+    <footer class="statusbar"><span id="status" role="status" aria-live="polite"></span><span class="spacer"></span><span id="count"></span><select id="theme-pick" aria-label="Theme"></select><button id="shortcuts-btn" class="status-help" type="button" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">?</button></footer>
     <script type="module" src="./src/main.ts"></script>
   </body>
 </html>

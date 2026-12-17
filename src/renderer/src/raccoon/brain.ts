@@ -6,6 +6,15 @@ import type { Plank, RaccoonEvent, RaccoonHost, StageGeometry } from '../contrac
 import { BITS, BIT_NAMES, BIT_SCENES, BitName, POTTER, REACTIONS, Script, aside, dropKeys, hello, potter } from './bits'
 import { Ctx, Fx, HALF, Held, Prop, State, Step, TALL, aisles, clampX, clearSpot, coversBooks, duration, extrasOf, ownFloor } from './steps'
 
+type Box = { x: number; y: number; w: number; h: number }
+
+/** The contract's host, plus (optionally) every rectangle to keep clear rather than just one. */
+export interface RaccoonHostMore extends RaccoonHost {
+  /** Click targets it must not cover right now: what's under the pointer, the book card and its book, the
+   *  keyboard's focus. When given, it is used instead of avoid(). */
+  avoidAll?(): Box[]
+}
+
 export interface BrainOptions {
   seed?: number
   /** Is reduced motion on? Read on every tick. */
@@ -94,7 +103,7 @@ export class Brain {
   private flash: { fx: Fx[]; until: number } | null = null
 
   constructor(
-    private host: RaccoonHost,
+    private host: RaccoonHostMore,
     private opts: BrainOptions = {}
   ) {
     this.rng = mulberry32(opts.seed ?? (Date.now() ^ 0x5eed) >>> 0)
@@ -145,9 +154,40 @@ export class Brain {
     this.clicked++
   }
 
+  /** Every rectangle to keep clear just now. */
+  private avoids(): Box[] {
+    if (this.host.avoidAll) return this.host.avoidAll().filter((r) => r.w > 0 && r.h > 0)
+    const a = this.host.avoid()
+    return a ? [a] : []
+  }
+
+  /** The rectangles it is covering, joined with any others close enough that stepping aside from one would land
+   *  it on the next: one box to step out of. Null when it covers none. */
+  private dodge(): Box | null {
+    const all = this.avoids()
+    const hit = all.filter((r) => this.overlaps(r))
+    if (!hit.length) return null
+    const join = (a: Box, b: Box): Box => {
+      const x = Math.min(a.x, b.x)
+      const y = Math.min(a.y, b.y)
+      return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y }
+    }
+    let u = hit.reduce(join)
+    const lo = this.s.y - TALL
+    for (let grew = true; grew; ) {
+      grew = false
+      for (const r of all) {
+        const inside = r.x >= u.x && r.x + r.w <= u.x + u.w && r.y >= u.y && r.y + r.h <= u.y + u.h
+        const near = r.x < u.x + u.w + HALF * 2 + 6 && r.x + r.w > u.x - HALF * 2 - 6 && r.y < this.s.y && r.y + r.h > lo
+        if (!inside && near) (u = join(u, r)), (grew = true)
+      }
+    }
+    return u
+  }
+
   private ctx(now: number): Ctx {
     const g = this.g
-    const avoid = this.host.avoid()
+    const avoid = this.avoids()
     return {
       s: this.s,
       g,
@@ -156,7 +196,7 @@ export class Brain {
       night: this.night,
       rugX: this.rugX,
       newPlank: this.newPlank && now - this.newPlank.at < 15000 ? this.newPlank.p : null,
-      clear: (x0, x1, y) => !avoid || !(x0 < avoid.x + avoid.w && x1 > avoid.x && y - TALL < avoid.y + avoid.h && y > avoid.y)
+      clear: (x0, x1, y) => !avoid.some((a) => x0 < a.x + a.w && x1 > a.x && y - TALL < a.y + a.h && y > a.y)
     }
   }
 
@@ -170,7 +210,7 @@ export class Brain {
     this.night = this.nightOverride ?? (hour >= 21 || hour < 6)
     this.reduced = this.reducedOverride ?? this.opts.reducedMotion?.() ?? false
 
-    this.g = ownFloor(this.host.geometry())
+    this.g = { ...ownFloor(this.host.geometry()), keepClear: this.avoids() } as StageGeometry
     const g = this.g
     // nothing to stand on yet: wait for the real scene, keeping everything as it is
     if (g.width < HALF * 2) return
@@ -250,9 +290,9 @@ export class Brain {
     if (!this.script) this.next(now, now)
     this.run(now)
 
-    // never cover the book under the pointer
-    const av = this.host.avoid()
-    if (av && this.script?.kind !== 'aside' && this.overlaps(av)) {
+    // never cover what's under the pointer, the book card or its book
+    const av = this.script?.kind !== 'aside' ? this.dodge() : null
+    if (av) {
       this.start(aside(this.ctx(now), av), now)
       this.run(now)
     }
@@ -266,8 +306,8 @@ export class Brain {
     const s = this.s
     s.y = g.floorY
     s.x = clampX(g, this.rugX)
-    const av = this.host.avoid()
-    if (av && this.overlaps(av)) {
+    const av = this.dodge()
+    if (av) {
       const l = av.x - HALF - 1
       const r = av.x + av.w + HALF + 1
       s.x = clampX(g, l >= HALF ? l : r)

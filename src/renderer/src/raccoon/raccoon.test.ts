@@ -4,7 +4,7 @@ import { BIT_LIST, REACTION_LIST, createRaccoon } from './index'
 import { BIT_SCENES, BitName } from './bits'
 import { EMPTY, fakeLibrary } from './fake'
 import { BOX_H, BOX_W, HEADS, POSES, TAILS, raccoonFigure } from './sprites'
-import { coversBooks } from './steps'
+import { clearSpot, coversBooks, HALF } from './steps'
 
 const PALETTE: PixelPalette = { bg: '#000', floor: '#111', wood: '#222', woodTop: '#333', woodDark: '#444', shadow: '#555', ink: '#666', paper: '#eee', accent: '#f00' }
 const SCENES = ['hall', 'room', 'triage'] as const
@@ -405,6 +405,35 @@ describe('raccoon rules', () => {
       const N = r.look()!
       if (r.doing !== 'aside') expect(N.x - 12 >= a.x + a.w || N.x + 12 <= a.x || N.y - 48 >= a.y + a.h || N.y <= a.y).toBe(true)
     })
+  })
+
+  it('steps out of several click targets at once, never onto the next one', () => {
+    const lib = fakeLibrary()
+    let rects: { x: number; y: number; w: number; h: number }[] = []
+    const r = createRaccoon({ ...host(() => lib.geometry), avoidAll: () => rects }, { seed: 3, clock: DAY, reducedMotion: () => false })
+    let t = run(r, 0, 5000)
+    const L = r.look()!
+    // the card's book under it, and the card itself just beside, closer than a raccoon's width
+    rects = [
+      { x: L.x - 6, y: L.y - 40, w: 12, h: 40 },
+      { x: L.x + 6 + HALF, y: L.y - 70, w: 60, h: 70 }
+    ]
+    t = run(r, t, 4000)
+    const clear = (x: number): boolean => rects.every((a) => x - 12 >= a.x + a.w || x + 12 <= a.x)
+    expect(clear(r.look()!.x)).toBe(true)
+    run(r, t, 60000, () => {
+      const N = r.look()!
+      if (r.doing !== 'aside' && N.y === lib.geometry.floorY) expect(clear(N.x)).toBe(true)
+    })
+  })
+
+  it('keeps its resting spots off the click targets', () => {
+    const lib = fakeLibrary({ scene: 'hall' })
+    const g = lib.geometry
+    const x = clearSpot(g, 200)!
+    const blocked = { ...g, keepClear: [{ x: x - 10, y: g.floorY - 30, w: 20, h: 30 }] } as typeof g
+    const y = clearSpot(blocked, 200)!
+    expect(y + HALF <= x - 10 || y - HALF >= x + 10).toBe(true)
   })
 
   it('is hit only on its own pixels and drops its keys when clicked', () => {

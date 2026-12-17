@@ -1,7 +1,18 @@
 /* The Shelf view: a pixel-art canvas that scrolls sideways, a breadcrumb, a card beside a pulled book,
    a tooltip, and the raccoon toggle. */
 .shelf-root { position: absolute; inset: 0; overflow: hidden; background: var(--bg); }
-.shelf-scroller { position: absolute; inset: 0; overflow-x: auto; overflow-y: hidden; overscroll-behavior: contain; }
+.shelf-scroller { position: absolute; inset: 0; overflow-x: auto; overflow-y: hidden; overscroll-behavior: contain; outline: none; }
+/* Keyboard focus on the shelf: a ring just inside the view (the focused stack or book gets its own ring in the art). */
+.shelf-scroller:focus-visible { outline: none; }
+.shelf-root:has(> .shelf-scroller:focus-visible)::after {
+  content: ''; position: absolute; inset: 0; z-index: 3; pointer-events: none;
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+/* Offscreen text for screen readers: the listbox's options, its description, announcements. */
+.shelf-sr {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap; border: 0;
+}
 .shelf-stage { position: relative; height: 100%; min-width: 100%; }
 .shelf-canvas {
   position: sticky; left: 0; top: 0; display: block;
@@ -28,46 +39,84 @@
 .shelf-crumb-here { font-weight: 600; }
 .shelf-crumb-count { color: var(--muted); font-size: 12px; margin-left: 2px; }
 
-/* The card beside a book pulled from the shelf. */
+/* The card beside a book pulled from the shelf: an index card in the plaques' cream (set from the palette in
+   card.ts), with a stepped two-pixel brass frame and a red rule under the title. Text stays crisp system type,
+   in dark ink on the cream whatever the theme; the theme's own variables are re-pointed inside it so shared
+   controls (the read-state radios) sit on the paper too. */
 .shelf-card {
-  position: absolute; left: 0; top: 0; z-index: 6; width: 272px;
-  padding: 12px 14px 12px; border-radius: 8px;
-  background: var(--panel); color: var(--text); border: 1px solid var(--border);
-  box-shadow: 0 6px 20px rgb(0 0 0 / 0.22);
+  --card-ink: #2a1f14;
+  --card-soft: #5f4e3a;
+  --card-warn: #8a4b00;
+  --card-line: rgb(42 31 20 / 0.28);
+  --card-wash: rgb(42 31 20 / 0.07);
+  --text: var(--card-ink);
+  --muted: var(--card-soft);
+  --border: var(--card-line);
+  --bg: color-mix(in srgb, var(--card-paper) 70%, white);
+  --panelAlt: color-mix(in srgb, var(--card-paper) 82%, #8a6a3a);
+  position: absolute; left: 0; top: 0; z-index: 6; width: 276px;
+  padding: 12px 14px 12px; border-radius: 0;
+  background: var(--card-paper, #f8f2e2); color: var(--card-ink);
+  box-shadow:
+    0 -2px 0 0 var(--card-frame), 0 2px 0 0 var(--card-frame), -2px 0 0 0 var(--card-frame), 2px 0 0 0 var(--card-frame),
+    inset 0 2px 0 0 rgb(255 255 255 / 0.55), inset 0 -2px 0 0 var(--card-edge),
+    0 12px 22px -6px rgb(0 0 0 / 0.38);
   font-size: 12px; line-height: 1.4;
 }
 .shelf-card.offscreen { visibility: hidden; }
+.shelf-card button { font: inherit; color: var(--card-ink); }
+.shelf-card button:focus-visible { outline: 2px solid var(--card-ink); outline-offset: 2px; }
 .shelf-card-close {
   position: absolute; top: 6px; right: 6px; width: 22px; height: 22px; padding: 0;
-  border: 0; border-radius: 5px; background: none; color: var(--muted); cursor: pointer; font-size: 15px; line-height: 1;
+  border: 0; border-radius: 0; background: none; color: var(--card-soft) !important; cursor: pointer; font-size: 16px !important; line-height: 1;
 }
-.shelf-card-close:hover { background: var(--panelAlt); color: var(--text); }
-.shelf-card-title { font-size: 14px; font-weight: 600; line-height: 1.3; padding-right: 18px; text-wrap: balance;
+.shelf-card-close:hover { background: var(--card-wash); color: var(--card-ink) !important; }
+.shelf-card-title { font-size: 14px; font-weight: 650; line-height: 1.3; padding-right: 20px; text-wrap: balance;
   display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
-.shelf-card-authors { margin-top: 4px; }
-.shelf-card-meta { color: var(--muted); margin-top: 2px; }
-.shelf-card-flags { margin-top: 6px; color: var(--warning); }
-.shelf-card-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
-.shelf-card-seg { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
-.shelf-card-seg button { border: 0; background: var(--bg); padding: 3px 9px; cursor: pointer; color: var(--muted); font-size: 12px; }
-.shelf-card-seg button + button { border-left: 1px solid var(--border); }
-.shelf-card-seg button[aria-pressed='true'] { background: var(--panelAlt); color: var(--text); font-weight: 600; }
-.shelf-card-star { border: 0; background: none; font-size: 17px; line-height: 1; padding: 2px 4px; cursor: pointer; color: var(--muted); border-radius: 5px; }
-.shelf-card-star[aria-pressed='true'] { color: #d6a93a; }
-.shelf-card-star:hover { background: var(--panelAlt); }
-.shelf-card-actions { display: flex; gap: 6px; margin-top: 10px; }
-.shelf-card-actions button {
-  flex: 1; padding: 5px 8px; border-radius: 6px; cursor: pointer; font-size: 12px;
-  border: 1px solid var(--border); background: var(--bg); color: var(--text);
+.shelf-card-rule { height: 2px; margin: 7px -14px 6px; background: rgb(192 57 47 / 0.55); }
+.shelf-card-authors { margin-top: 2px; }
+.shelf-card-meta { color: var(--card-soft); margin-top: 2px; }
+.shelf-card-warn { margin-top: 6px; color: var(--card-warn); font-weight: 600; }
+.shelf-card-facts { margin-top: 4px; color: var(--card-soft); }
+.shelf-card-warn + .shelf-card-facts { margin-top: 2px; }
+.shelf-card-proposal {
+  margin-top: 10px; padding: 8px 9px; background: var(--card-wash);
+  box-shadow: 0 -2px 0 0 var(--card-line), 0 2px 0 0 var(--card-line), -2px 0 0 0 var(--card-line), 2px 0 0 0 var(--card-line);
 }
-.shelf-card-actions button:hover:not(:disabled) { background: var(--panelAlt); }
-.shelf-card-actions button.primary { background: var(--accent); color: var(--accentText); border-color: var(--accent); font-weight: 600; }
-.shelf-card-actions button:disabled { opacity: 0.5; cursor: default; }
+.shelf-card-proposal-acts { display: flex; gap: 8px; margin-top: 7px; }
+.shelf-card-row { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+.shelf-card .rs-seg {
+  border: 0; border-radius: 0; margin: 2px;
+  box-shadow: 0 -2px 0 0 var(--card-line), 0 2px 0 0 var(--card-line), -2px 0 0 0 var(--card-line), 2px 0 0 0 var(--card-line);
+}
+.shelf-card .rs-seg button[aria-checked='true'] { color: var(--card-ink); }
+.shelf-card .rs-seg button:focus-visible { outline: 2px solid var(--card-ink); outline-offset: -2px; }
+.shelf-card-star {
+  display: inline-grid; place-items: center; width: 26px; height: 24px; padding: 0;
+  border: 0; border-radius: 0; background: none; cursor: pointer; color: var(--card-line) !important;
+}
+.shelf-card-star svg rect { fill: currentColor; }
+.shelf-card-star:hover { background: var(--card-wash); color: var(--card-soft) !important; }
+.shelf-card-star[aria-pressed='true'] { color: #b8862a !important; }
+.shelf-card-actions { display: flex; gap: 10px; margin-top: 12px; padding: 0 2px; }
+.shelf-card-actions button, .shelf-card-proposal-acts button, .shelf-card-file {
+  flex: 1; min-height: 26px; padding: 3px 8px; border: 0; border-radius: 0; cursor: pointer; font-size: 12px;
+  background: color-mix(in srgb, var(--card-paper) 65%, white);
+  box-shadow: 0 -2px 0 0 var(--card-line), 0 2px 0 0 var(--card-line), -2px 0 0 0 var(--card-line), 2px 0 0 0 var(--card-line);
+}
+.shelf-card-actions button:hover:not(:disabled), .shelf-card-proposal-acts button:hover, .shelf-card-file:hover { background: var(--card-wash); }
+.shelf-card button.primary {
+  background: var(--accent); color: var(--accentText); font-weight: 650;
+  box-shadow: 0 -2px 0 0 var(--card-frame), 0 2px 0 0 var(--card-frame), -2px 0 0 0 var(--card-frame), 2px 0 0 0 var(--card-frame);
+}
+.shelf-card button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 86%, black); }
+.shelf-card-actions button:disabled { opacity: 0.45; cursor: default; }
+.shelf-card-file { display: block; width: calc(100% - 4px); margin: 12px 2px 0; }
 .shelf-card-remove {
-  display: block; margin-top: 8px; padding: 2px 0; border: 0; background: none; cursor: pointer;
-  color: var(--muted); font-size: 12px;
+  display: block; margin-top: 10px; padding: 2px 0; border: 0; background: none; cursor: pointer;
+  color: var(--card-soft) !important; font-size: 12px;
 }
-.shelf-card-remove:hover { color: var(--error); text-decoration: underline; }
+.shelf-card-remove:hover { color: #a3261c !important; text-decoration: underline; text-underline-offset: 2px; }
 
 .shelf-tip {
   position: absolute; left: 0; top: 0; z-index: 5; pointer-events: none;
@@ -80,12 +129,6 @@
 .shelf-tip-title { font-weight: 600; text-wrap: balance; }
 .shelf-tip-muted { color: var(--muted); }
 .shelf-tip-path { color: var(--muted); font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 11px; overflow-wrap: anywhere; }
-
-.shelf-empty {
-  position: absolute; left: 50%; top: 30%; transform: translate(-50%, -50%);
-  max-width: 320px; padding: 10px 14px; border-radius: 6px; text-align: center;
-  background: var(--panel); color: var(--muted); border: 1px solid var(--border);
-}
 
 .shelf-controls {
   position: absolute; right: 12px; bottom: 12px; z-index: 4;

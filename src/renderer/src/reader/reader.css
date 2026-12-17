@@ -48,6 +48,9 @@
 .rd-btn:hover { background: var(--panelAlt); color: var(--text); }
 .rd-btn[aria-pressed='true'] { background: var(--panelAlt); color: var(--text); }
 .rd-btn .rd-icon + .rd-icon { width: 10px; height: 10px; margin-left: -1px; }
+/* The way back: a labelled button, so leaving the reader never depends on knowing Esc. */
+.rd-back { gap: 2px; padding: 0 8px 0 3px; color: var(--text); }
+.rd-back .rd-icon { width: 14px; height: 14px; }
 .rd-title {
   flex: 1;
   min-width: 0;

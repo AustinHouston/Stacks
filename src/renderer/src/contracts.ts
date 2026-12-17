@@ -7,8 +7,8 @@ import { Store } from './store'
 export interface AppHost {
   api: StacksApi
   store: Store
-  /** Open an item's PDF in the reader (full middle column). */
-  openReader(key: string): void
+  /** Open an item's PDF in the reader (full middle column), at a 1-based page when given. */
+  openReader(key: string, page?: number): void
   /** Close the reader and go back to the list view (table or shelves) it came from. */
   closeReader(): void
   /** Quick Look–style peek at an item's PDF over the current view (spacebar). Toggles. */
@@ -21,8 +21,19 @@ export interface AppHost {
   /** Select an item and show the inspector. In the Shelf view, where the inspector is normally hidden, it slides in
    *  over the right edge until closed (Esc or its close button) or the view changes. */
   showInspector(key: string): void
-  /** Show a short message in the status bar. */
-  status(text: string): void
+  /** Ask, then move papers to the system Trash (their folders and PDFs). Resolves true if they were moved. */
+  trashItems(keys: string[]): Promise<boolean>
+  /** Discard agent proposals. They leave every view at once, but are only thrown out (rejectProposal, which moves
+   *  them to the system Trash) once the status bar's 10-second Undo has passed, so Undo loses nothing. */
+  discardProposals(items: Item[]): void
+  /** Show a short message in the status bar (announced to screen readers). With `undo`, an Undo button shows beside
+   *  it for 10 s and runs the callback once. With `error`, the message stays until dismissed or replaced. */
+  status(text: string, opts?: StatusOptions): void
+}
+
+export interface StatusOptions {
+  undo?: () => void | Promise<void>
+  error?: boolean
 }
 
 /** A module mounted into one region of the window. */
@@ -36,7 +47,7 @@ export interface Mountable {
 // table/index.ts exports: sidebar, table, inspector, quickAdd: Mountable
 
 // ---------- Reader (src/renderer/src/reader/) ----------
-// reader/index.ts exports: reader: Mountable & { open(key: string): void; close(): void }
+// reader/index.ts exports: reader: Mountable & { open(key: string, page?: number): void; close(): void }
 //                          peek: { toggle(key: string, host: AppHost): void; isOpen(): boolean }
 
 // ---------- Shelf view (src/renderer/src/shelf/) ----------

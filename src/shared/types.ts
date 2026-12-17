@@ -170,6 +170,9 @@ export interface StacksApi {
   rejectProposal(keys: string[]): Promise<void>
   exportBibtex(keys: string[]): Promise<string>
   reveal(key?: string): Promise<void> // in Finder; no key = the library folder
+  /** Ask for files with the system's open dialog: PDFs, or reference files (.bib, .ris, EndNote XML, CSL JSON).
+   *  Resolves to their absolute paths, or [] when cancelled. Pass the paths to addFiles. */
+  chooseFiles(kind: 'pdf' | 'bib'): Promise<string[]>
   /** Absolute path of a dropped File (Electron's webUtils). */
   pathForFile(file: File): string
   /** Library events (from this window's actions, agents, or files changing on disk). Returns an unsubscribe. */
@@ -180,7 +183,7 @@ export interface StacksApi {
 export const API_METHODS = [
   'openLibrary', 'chooseLibrary', 'snapshot', 'updateItem', 'updateItems', 'setOrder', 'addFiles', 'addText', 'removeItems',
   'createCollection', 'updateCollection', 'deleteCollection', 'readPdf', 'getNotes', 'setNotes',
-  'getHighlights', 'setHighlights', 'acceptProposal', 'rejectProposal', 'exportBibtex', 'reveal'
+  'getHighlights', 'setHighlights', 'acceptProposal', 'rejectProposal', 'exportBibtex', 'reveal', 'chooseFiles'
 ] as const
 
 export type ApiMethod = (typeof API_METHODS)[number]

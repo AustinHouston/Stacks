@@ -40,7 +40,8 @@ const PATHS: Record<string, string> = {
   copy: '<rect x="7" y="7" width="9" height="9" rx="1.5"/><path d="M13 7V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1h2"/>',
   external: '<path d="M11 4.5h4.5V9"/><path d="m15.5 4.5-7 7"/><path d="M13 12v3.5H4.5V7H8"/>',
   search: '<circle cx="8.5" cy="8.5" r="5"/><path d="m12.5 12.5 4.5 4.5"/>',
-  highlight: '<path d="m12 4 4 4-7 7H5v-4Z"/><path d="M4 17h12"/>'
+  highlight: '<path d="m12 4 4 4-7 7H5v-4Z"/><path d="M4 17h12"/>',
+  trash: '<path d="M4 6h12"/><path d="M8 6V4.5h4V6"/><path d="M5.5 6 6.3 16h7.4l.8-10"/><path d="M8.5 9v4.5M11.5 9v4.5"/>'
 }
 
 export function icon(name: keyof typeof PATHS | string, cls = ''): SVGSVGElement {

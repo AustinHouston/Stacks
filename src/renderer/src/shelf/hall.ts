@@ -1,5 +1,6 @@
 // The hall: the library seen from its main aisle. You face the end panels of tall stacks, one per collection,
-// with aisles between them running back into the gloom; a bigger collection's stack runs further back. Each
+// with aisles between them running back into the gloom. Every stack is the same length (the count on its card
+// says how big the collection is); its books show along one side of the aisle and fill in as it grows. Each
 // group of stacks (Projects, Reading…) hangs its sign above; the New arrivals cart waits on the left; an
 // ornate red runner lies down the main aisle.
 import { Item, LibrarySnapshot } from '../../../shared/types'
@@ -66,6 +67,8 @@ export interface Hall {
   signs: { box: Box; text: string; target: string | null }[]
   cart: CartBox
   rug: Box
+  /** A chalkboard on an easel beside the cart, when the library has no books yet. */
+  board: Box | null
 }
 
 export function layoutHall(snap: LibrarySnapshot | null, viewW: number, H: number, override?: { id: string; keys: string[] } | null): Hall {
@@ -107,6 +110,13 @@ export function layoutHall(snap: LibrarySnapshot | null, viewW: number, H: numbe
   const cartSignW = Math.max(P.SIZE.hangingSign.w, artWidth(`New arrivals  ${inbox.length}`, 14, 650) + 22)
   signs.push({ box: { x: cx + Math.floor((cw - cartSignW) / 2) + 4, y: Math.max(6, pileTop - 34 - P.SIZE.hangingSign.h), w: cartSignW, h: P.SIZE.hangingSign.h }, text: inbox.length ? `New arrivals · ${inbox.length}` : 'New arrivals', target: 'cart' })
   let x = cx + cw + 14
+  let board: Box | null = null
+  if (snap && !snap.items.length) {
+    const bw = 156
+    const bh = 66
+    board = { x: x + 18, y: floorLine - 86, w: bw, h: bh }
+    x += bw + 40
+  }
   let prev: StackBox | null = null
   let maxDepth = 0
   groups.forEach((g, gi) => {
@@ -134,7 +144,7 @@ export function layoutHall(snap: LibrarySnapshot | null, viewW: number, H: numbe
   x += GAP + 22
   const W = Math.max(viewW, x)
   const rug: Box = { x: 8, y: floorLine + 16, w: W - 16, h: 30 }
-  return { kind: 'hall', W, H, floorLine, floorY: floorLine + 38, top, eye, zBack: Math.max(160, maxDepth + 50), stacks, gaps, signs, cart: cartBox, rug }
+  return { kind: 'hall', W, H, floorLine, floorY: floorLine + 38, top, eye, zBack: Math.max(160, maxDepth + 50), stacks, gaps, signs, cart: cartBox, rug, board }
 }
 
 // ---------- Drawing ----------
@@ -274,6 +284,12 @@ function carving(paint: (x: number, y: number, w: number, h: number, c: string) 
   }
 }
 
+/** A medallion's letter: the first letter of the first word that starts with one ("4D-STEM & microscopy" → M). */
+export function initialOf(name: string): string {
+  for (const word of name.split(/\s+/)) if (/^\p{L}/u.test(word)) return word[0].toLocaleUpperCase()
+  return name.match(/\p{L}/u)?.[0]?.toLocaleUpperCase() ?? '·'
+}
+
 function endPanel(bm: Bitmap, st: StackBox, C: ShelfPalette, s: DrawState): TextItem[] {
   const hits = s.hits.get(String(st.spec.id)) ?? 0
   const dimmed = s.searching && !hits
@@ -357,7 +373,8 @@ function endPanel(bm: Bitmap, st: StackBox, C: ShelfPalette, s: DrawState): Text
   ]
   if (st.spec.project) out.push(...signPlate(paint, st.spec.project, { x: x + 6, y: st.card.y + st.card.h + 4, w: w - 12, h: 12 }, C))
   else {
-    // A reading collection's brass medallion with its initial, in the collection's enamel.
+    // A reading collection's engraved brass medallion with its initial: plain brass, the letter cut into it, so
+    // it can't be mistaken for the match count's coloured tab.
     const mx = x + Math.floor(w / 2) - 7
     const my = st.card.y + st.card.h + 3
     paint(mx + 2, my, 11, 15, C.brassDark)
@@ -365,11 +382,12 @@ function endPanel(bm: Bitmap, st: StackBox, C: ShelfPalette, s: DrawState): Text
     paint(mx + 1, my + 1, 13, 13, C.brassDark)
     paint(mx + 2, my + 1, 11, 13, C.brass)
     paint(mx + 1, my + 2, 13, 11, C.brass)
-    paint(mx + 3, my + 2, 9, 11, en)
-    paint(mx + 2, my + 3, 11, 9, en)
-    paint(mx + 3, my + 2, 9, 1, enLight)
-    const initial = (st.spec.name.match(/[A-Za-z0-9]/)?.[0] ?? '·').toUpperCase()
-    out.push({ text: initial, x: mx + 1, y: my + 1, w: 13, h: 13, size: 15, min: 11, weight: 700, color: '#f6ecd4', alpha })
+    // A bevel: lit along the top left, in shade along the bottom right.
+    paint(mx + 3, my + 1, 9, 1, C.brassLight)
+    paint(mx + 1, my + 3, 1, 9, C.brassLight)
+    paint(mx + 3, my + 13, 9, 1, hex(mix(rgb(C.brassDark), rgb(C.brass), 0.5)))
+    paint(mx + 13, my + 3, 1, 9, hex(mix(rgb(C.brassDark), rgb(C.brass), 0.5)))
+    out.push({ text: initialOf(st.spec.name), x: mx + 1, y: my + 1, w: 13, h: 13, size: 15, min: 11, weight: 750, color: '#4a3412', alpha })
   }
   if (hits) {
     // How many matched, on a tab clipped to the card.
@@ -421,6 +439,8 @@ export function drawHall(bm: Bitmap, h: Hall, C: ShelfPalette, s: DrawState): Te
     texts.push({ text: sg.text, x: face.x, y: face.y, w: face.w, h: face.h, size: sg.target ? 14 : 15, weight: 650, color: C.ink })
   }
 
+  if (h.board) texts.push(...easelBoard(bm, h.board, h.floorLine + 14, C))
+
   // The cart and its piles.
   const k = h.cart
   bm.blend(k.x + 2, k.ground - 2, k.w - 2, 3, BLACK, 0.3)
@@ -452,6 +472,44 @@ export function drawHall(bm: Bitmap, h: Hall, C: ShelfPalette, s: DrawState): Te
     texts.push({ text: label, x: bx, y: by, w: bw, h: 11, size: 11, min: 10, weight: 700, color: inkOn(rgb(C.accent)), tabular: true })
   }
   return texts
+}
+
+/** A chalkboard on an easel standing on the floor (feet at `foot`), with the empty library's words in chalk. */
+function easelBoard(bm: Bitmap, n: Box, foot: number, C: ShelfPalette): TextItem[] {
+  const paint = bm.paint
+  // Legs: two splayed at the front, one behind.
+  const legs = (x0: number, x1: number, c: string): void => {
+    const top = n.y + 6
+    for (let y = top; y < foot; y++) {
+      const t = (y - top) / (foot - top)
+      paint(Math.round(x0 + (x1 - x0) * t), y, 2, 1, c)
+    }
+  }
+  legs(n.x + Math.floor(n.w / 2) - 1, n.x + Math.floor(n.w / 2) - 1, hex(mix(rgb(C.woodDark), BLACK, 0.3)))
+  bm.blend(n.x + 4, foot - 1, n.w - 8, 2, BLACK, 0.25)
+  bm.blend(n.x + 2, n.y + 3, n.w, n.h, BLACK, 0.25)
+  paint(n.x, n.y, n.w, n.h, C.woodDark)
+  paint(n.x + 1, n.y + 1, n.w - 2, n.h - 2, C.wood)
+  paint(n.x + 1, n.y + 1, n.w - 2, 1, C.woodTop)
+  const slate: RGB = C.dark ? [38, 48, 44] : [46, 60, 54]
+  paint(n.x + 3, n.y + 3, n.w - 6, n.h - 8, hex(slate))
+  for (let k = 0; k < 11; k++) {
+    const sx = n.x + 6 + ((k * 37) % (n.w - 16))
+    const sy = n.y + 5 + ((k * 19) % (n.h - 14))
+    paint(sx, sy, 3 + (k % 3), 1, hex(mix(slate, [220, 220, 210], 0.12)))
+  }
+  // The chalk ledge, with a stub of chalk.
+  paint(n.x - 2, n.y + n.h - 5, n.w + 4, 1, C.woodTop)
+  paint(n.x - 2, n.y + n.h - 4, n.w + 4, 3, C.wood)
+  paint(n.x - 2, n.y + n.h - 1, n.w + 4, 1, C.woodDark)
+  paint(n.x + n.w - 24, n.y + n.h - 7, 6, 2, '#efeee6')
+  legs(n.x + 10, n.x + 2, C.woodDark)
+  legs(n.x + n.w - 12, n.x + n.w - 4, C.woodDark)
+  const chalk = '#ecebe2'
+  return [
+    { text: 'No books in this library yet', x: n.x + 8, y: n.y + 6, w: n.w - 16, h: 14, size: 13, weight: 650, color: chalk, align: 'left' },
+    { text: 'Drop PDFs anywhere. They wait on the New arrivals cart until you file them.', x: n.x + 8, y: n.y + 21, w: n.w - 16, h: n.h - 30, size: 12, weight: 500, color: chalk, alpha: 0.9, lines: 3, align: 'left', leading: 1.12 }
+  ]
 }
 
 /** The stack end (or the aisle just beside it) under an art pixel. */

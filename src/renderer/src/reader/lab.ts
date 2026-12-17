@@ -11,16 +11,18 @@ applyTheme(new URLSearchParams(location.search).get('theme') ?? 'Light')
 const host: AppHost = {
   api,
   store,
-  openReader: (key) => {
+  openReader: (key, page) => {
     store.select([key])
     store.setView('reader', key)
-    reader.open(key)
+    reader.open(key, page)
   },
   closeReader: () => (reader.close(), store.setView('table')),
   peek: (key) => peek.toggle(key, host),
   addFiles: async (paths) => void (await api.addFiles(paths)),
   dropHint: () => undefined,
   showInspector: (key) => store.select([key]),
+  trashItems: async () => false,
+  discardProposals: () => undefined,
   status: (t) => console.log('[status]', t)
 }
 reader.mount(document.getElementById('view-reader')!, host)

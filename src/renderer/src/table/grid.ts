@@ -4,12 +4,18 @@ import { authorShort, Item } from '../../../shared/types'
 import { AppHost, Mountable } from '../contracts'
 import { DRAG_TYPE, copyText, fmtDate, h, icon, plural } from './dom'
 import { showMenu } from './menu'
+import { chooseAndAdd, quickAdd } from './quick-add'
 import './grid.css'
 
 const ROW = 26
 const OVERSCAN = 8
 const SORT_KEY = 'stacks.table.sort'
 const WIDTH_KEY = 'stacks.table.widths'
+/** The title column never gets narrower than this; the table scrolls sideways instead. */
+const TITLE_MIN = 260
+/** Below this much room for titles, the less important columns step out of the way, in this order. */
+const TITLE_COMFORT = 300
+const AUTO_HIDE: ColId[] = ['added', 'journal']
 
 type ColId = 'read' | 'star' | 'title' | 'authors' | 'year' | 'journal' | 'added' | 'pdf'
 interface Col {
@@ -26,7 +32,7 @@ interface Col {
 const COLS: Col[] = [
   { id: 'read', label: 'Read state', width: 22, align: 'center', iconHead: 'dot', sortVal: (i) => (i.read === 'unread' ? 0 : i.read === 'reading' ? 1 : 2) },
   { id: 'star', label: 'Starred', width: 22, align: 'center', iconHead: 'star', sortVal: (i) => (i.starred ? 0 : 1) },
-  { id: 'title', label: 'Title', width: 180, sortVal: (i) => i.title },
+  { id: 'title', label: 'Title', width: TITLE_MIN, sortVal: (i) => i.title },
   { id: 'authors', label: 'Authors', width: 130, min: 60, resizable: true, sortVal: (i) => (i.authors[0] ? `${i.authors[0].family} ${i.authors[0].given ?? ''}` : undefined) },
   { id: 'year', label: 'Year', width: 50, min: 40, resizable: true, align: 'end', sortVal: (i) => i.year },
   { id: 'journal', label: 'Journal', width: 140, min: 60, resizable: true, sortVal: (i) => i.journal || undefined },
@@ -43,6 +49,14 @@ const isoDay = (iso?: string): string => {
 }
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+
+/** A title short enough for the status bar. */
+const short = (it: Item): string => {
+  const t = it.title || it.key
+  return t.length > 60 ? `${t.slice(0, 58).trimEnd()}…` : t
+}
+
+const rowId = (key: string): string => `stk-row-${key.replace(/[^\w-]/g, '_')}`
 
 interface RowEl extends HTMLDivElement {
   _item?: Item
@@ -67,6 +81,7 @@ export const table: Mountable & { focus(): void } = {
     let index = new Map<string, number>() // key -> position in rows
     let sel = new Set<string>()
     let anchor: string | null = null
+    let hiddenCols = new Set<ColId>() // auto-hidden while the table is narrow
 
     // ---------- DOM
     const scroller = h('div.stk-grid', { tabindex: 0, role: 'grid', 'aria-label': 'Papers', 'aria-multiselectable': 'true' })
@@ -80,23 +95,44 @@ export const table: Mountable & { focus(): void } = {
     table.focus = () => scroller.focus()
 
     function applyWidths(): void {
-      const tpl = COLS.map((c) => (c.id === 'title' ? `minmax(${c.width}px, 1fr)` : `${widths[c.id] ?? c.width}px`)).join(' ')
-      const minw = COLS.reduce((s, c) => s + (c.id === 'title' ? c.width : widths[c.id] ?? c.width), 0) + 16
+      const shown = COLS.filter((c) => !hiddenCols.has(c.id))
+      const tpl = shown.map((c) => (c.id === 'title' ? `minmax(${c.width}px, 1fr)` : `${widths[c.id] ?? c.width}px`)).join(' ')
+      const minw = shown.reduce((s, c) => s + (c.id === 'title' ? c.width : widths[c.id] ?? c.width), 0) + 16
       scroller.style.setProperty('--cols', tpl)
       scroller.style.setProperty('--minw', `${minw}px`)
+      scroller.dataset.hide = [...hiddenCols].join(' ')
+    }
+
+    /** Hide Added, then Journal, while the titles would get less than TITLE_COMFORT px; bring them back when there's room. */
+    function fit(): void {
+      const avail = scroller.clientWidth - 16
+      if (avail <= 0) return
+      const hide = new Set<ColId>()
+      const fixed = (): number => COLS.reduce((s, c) => (c.id === 'title' || hide.has(c.id) ? s : s + (widths[c.id] ?? c.width)), 0)
+      for (const id of AUTO_HIDE) {
+        if (avail - fixed() >= TITLE_COMFORT) break
+        hide.add(id)
+      }
+      if (hide.size === hiddenCols.size && [...hide].every((id) => hiddenCols.has(id))) return
+      hiddenCols = hide
+      applyWidths()
     }
 
     function buildHead(): void {
       head.replaceChildren()
       for (const c of COLS) {
-        const b = h('button.stk-grid-th', { type: 'button', role: 'columnheader', title: `Sort by ${c.label.toLowerCase()}`, 'aria-label': c.label, 'data-col': c.id })
-        if (c.align) b.classList.add(`al-${c.align}`)
+        // A column header holding a real button. The buttons stay out of the Tab order (the table is one stop); they're
+        // for the pointer, and screen readers still reach them in the header row.
+        const th = h('div.stk-grid-th', { role: 'columnheader', 'data-col': c.id })
+        const b = h('button.stk-grid-thb', { type: 'button', tabindex: -1, title: `Sort by ${c.label.toLowerCase()}`, 'aria-label': c.iconHead ? c.label : undefined })
+        th.append(b)
+        if (c.align) th.classList.add(`al-${c.align}`)
         if (c.iconHead) b.append(icon(c.iconHead, `hd-${c.id}`))
         else b.append(h('span.stk-grid-thl', null, c.label))
         if (sort.col === c.id) {
-          b.setAttribute('aria-sort', sort.dir === 1 ? 'ascending' : 'descending')
+          th.setAttribute('aria-sort', sort.dir === 1 ? 'ascending' : 'descending')
           if (!c.iconHead) b.append(icon(sort.dir === 1 ? 'sortUp' : 'sortDown', 'sort'))
-          b.classList.add('sorted')
+          th.classList.add('sorted')
         }
         b.onclick = () => {
           if (sort.col === c.id) sort.dir = sort.dir === 1 ? -1 : 1
@@ -113,6 +149,7 @@ export const table: Mountable & { focus(): void } = {
             delete widths[c.id]
             localStorage.setItem(WIDTH_KEY, JSON.stringify(widths))
             applyWidths()
+            fit()
           }
           grip.onpointerdown = (e) => {
             e.preventDefault()
@@ -129,11 +166,12 @@ export const table: Mountable & { focus(): void } = {
               grip.onpointermove = null
               document.body.classList.remove('stk-resizing')
               localStorage.setItem(WIDTH_KEY, JSON.stringify(widths))
+              fit()
             }
           }
-          b.append(grip)
+          th.append(grip)
         }
-        head.append(b)
+        head.append(th)
       }
     }
 
@@ -167,6 +205,7 @@ export const table: Mountable & { focus(): void } = {
     function showEmpty(): void {
       const snap = store.snap
       empty.replaceChildren()
+      scroller.classList.toggle('no-items', !!snap && !snap.items.length)
       if (!snap || rows.length) {
         empty.hidden = true
         head.hidden = false
@@ -181,12 +220,34 @@ export const table: Mountable & { focus(): void } = {
       }
       if (!snap.items.length) {
         head.hidden = true
-        const sub = h('span', null, 'Drop PDFs here, or press ', h('kbd', null, '⌘K'), ' to add by DOI.')
-        msg('Your library is empty', sub)
+        const btn = (label: string, run: () => void, primary = false): HTMLButtonElement => {
+          const b = h(`button.stk-empty-btn${primary ? '.primary' : ''}`, { type: 'button' }, label)
+          b.onclick = run
+          return b
+        }
+        const actions = h(
+          'div.stk-empty-actions',
+          null,
+          btn('Add PDFs…', () => void chooseAndAdd(host, 'pdf'), true),
+          btn('Import BibTeX…', () => void chooseAndAdd(host, 'bib')),
+          btn('Add by DOI (⌘K)', () => quickAdd.open())
+        )
+        msg('Your library is empty', 'Add PDFs or a BibTeX file, look a paper up by its DOI, or drop PDFs anywhere in this window.', actions)
         return
       }
       head.hidden = false
-      if (store.query.trim() && store.sourceItems().length) {
+      const q = store.query.trim()
+      // A search inside a collection or another list: say where it looked, and offer the matches elsewhere.
+      const elsewhere = q && s.kind !== 'all' ? store.libraryItems().filter((i) => store.matches(i)).length : 0
+      if (elsewhere) {
+        const name = store.sourceName()
+        const show = h('button.stk-link', { type: 'button' }, 'Show in All papers')
+        show.onclick = () => {
+          store.setSource({ kind: 'all' }) // the query stays
+          scroller.focus()
+        }
+        msg(`No matches for “${q}” in ${name}`, `${plural(elsewhere, 'paper')} in All papers ${elsewhere === 1 ? 'matches' : 'match'}.`, show)
+      } else if (q && store.sourceItems().length) {
         const clear = h('button.stk-link', { type: 'button' }, 'Clear search')
         clear.onclick = () => {
           const box = document.getElementById('search') as HTMLInputElement | null
@@ -194,9 +255,9 @@ export const table: Mountable & { focus(): void } = {
           store.setQuery('')
           scroller.focus()
         }
-        msg(`No papers match “${store.query.trim()}”`, 'Search looks in titles, authors, journals, years, tags and DOIs.', clear)
-      } else if (s.kind === 'inbox') msg('The Inbox is empty', 'New papers and anything an agent proposes wait here until you file them.')
-      else if (s.kind === 'collection') msg('Nothing in this collection yet', 'Drag papers from the table onto it in the sidebar.')
+        msg(`No papers match “${q}”`, 'Search looks in titles, authors, journals, years, tags and DOIs.', clear)
+      } else if (s.kind === 'inbox') msg('Nothing in New arrivals', 'New papers and anything an agent proposes wait here until you file them.')
+      else if (s.kind === 'collection') msg('Nothing in this collection yet', 'Drag papers from the table onto it in the sidebar, or drop PDFs here (or press ⌘O) to add them straight into it.')
       else if (s.kind === 'unread') msg('Nothing unread', 'Every paper here has been opened.')
       else if (s.kind === 'recent') msg('Nothing read yet', 'Papers you open in the reader show up here.')
       else if (s.kind === 'smart' && s.id === 'starred') msg('No starred papers', 'Click the star beside a paper to keep it here.')
@@ -230,18 +291,23 @@ export const table: Mountable & { focus(): void } = {
       if (r._item === it) return
       r._item = it
       r.dataset.key = it.key
+      r.id = rowId(it.key)
+      // What a screen reader says as the cursor lands on it: "Title, Authors, Year".
+      r.setAttribute('aria-label', [it.title || it.key, it.authors.length ? authorShort(it.authors) : '', it.year ? String(it.year) : ''].filter(Boolean).join(', '))
       r.classList.toggle('proposed', !!it.proposedBy)
       const [read, star, title, authors, year, journal, added, pdf] = r.children as unknown as HTMLElement[]
 
       read.replaceChildren()
-      if (it.read !== 'read') read.append(h(`span.stk-dot.${it.read}`, { title: it.read === 'unread' ? 'Unread. Click to mark read' : 'Reading. Click to mark read' }))
-      else read.append(h('span.stk-dot.read', { title: 'Read. Click to mark unread' }))
+      if (it.read !== 'read') read.append(h(`span.stk-dot.${it.read}`, { title: it.read === 'unread' ? 'Unread. Click to mark read (R)' : 'Reading. Click to mark read (R)' }))
+      else read.append(h('span.stk-dot.read', { title: 'Read. Click to mark unread (R)' }))
 
       star.replaceChildren(icon('star', it.starred ? 'stk-star on' : 'stk-star'))
-      star.title = it.starred ? 'Starred. Click to unstar' : 'Click to star'
+      star.title = it.starred ? 'Starred. Click to unstar (S)' : 'Click to star (S)'
 
       title.replaceChildren(h('span.stk-title-text', null, it.title || it.key))
       if (it.retracted) title.append(h('span.stk-mark.retracted', null, 'Retracted'))
+      if (it.unverified)
+        title.append(h('span.stk-mark.unverified', { title: 'These details were guessed from the PDF (its file name and document info), not confirmed online. Check them in the details panel.' }, 'Check details'))
       if (it.proposedBy) title.append(h('span.stk-mark', null, `proposed by ${it.proposedBy}`))
       title.title = it.title
 
@@ -279,11 +345,23 @@ export const table: Mountable & { focus(): void } = {
           r._item = undefined
         }
       }
+      markActive()
+    }
+
+    /** Point the grid's aria-activedescendant at the current row, so screen readers follow the cursor. */
+    function markActive(): void {
+      const cur = store.selection[store.selection.length - 1]
+      const r = cur ? pool.find((p) => !p.hidden && p._item?.key === cur) : undefined
+      if (r) scroller.setAttribute('aria-activedescendant', r.id)
+      else scroller.removeAttribute('aria-activedescendant')
     }
     scroller.addEventListener('scroll', () => {
       if (!raf) raf = requestAnimationFrame(draw)
     })
-    new ResizeObserver(() => draw()).observe(scroller)
+    new ResizeObserver(() => {
+      fit()
+      draw()
+    }).observe(scroller)
 
     function scrollIntoView(key: string): void {
       const i = index.get(key)
@@ -312,20 +390,32 @@ export const table: Mountable & { focus(): void } = {
     const rowOf = (t: EventTarget | null): RowEl | null => (t instanceof Element ? (t.closest('.stk-grid-row') as RowEl | null) : null)
     let pendingSingle: string | null = null
 
+    /** The read dot or star under the pointer, if it's close enough to mean it (within 8px of its centre). A click
+     *  elsewhere in those narrow cells just selects the row. */
+    function toggleAt(e: MouseEvent): { it: Item; col: 'read' | 'star' } | null {
+      if (e.metaKey || e.ctrlKey || e.shiftKey) return null
+      const r = rowOf(e.target)
+      const cell = (e.target as Element).closest<HTMLElement>('.stk-grid-td')
+      const col = cell?.dataset.col
+      if (!r?._item || (col !== 'read' && col !== 'star')) return null
+      const mark = cell!.firstElementChild
+      if (!mark) return null
+      const b = mark.getBoundingClientRect()
+      if (Math.hypot(e.clientX - (b.left + b.width / 2), e.clientY - (b.top + b.height / 2)) > 8) return null
+      return { it: r._item, col }
+    }
+    let pendingToggle: { key: string; col: 'read' | 'star' } | null = null
+
     canvas.addEventListener('mousedown', (e) => {
       const r = rowOf(e.target)
       if (!r?._item || e.button !== 0) return
       const it = r._item
-      const cell = (e.target as Element).closest<HTMLElement>('.stk-grid-td')
       const mod = e.metaKey || e.ctrlKey
-      if (!mod && !e.shiftKey && cell?.dataset.col === 'read') {
+      // The dot and star toggle on click (below), so pressing and sliding off cancels, like a button.
+      const t = toggleAt(e)
+      pendingToggle = t ? { key: t.it.key, col: t.col } : null
+      if (t) {
         e.preventDefault()
-        api.updateItem(it.key, { read: it.read === 'read' ? 'unread' : 'read' })
-        return
-      }
-      if (!mod && !e.shiftKey && cell?.dataset.col === 'star') {
-        e.preventDefault()
-        api.updateItem(it.key, { starred: !it.starred })
         return
       }
       scroller.focus({ preventScroll: true })
@@ -341,7 +431,15 @@ export const table: Mountable & { focus(): void } = {
         select([it.key])
       }
     })
-    canvas.addEventListener('click', () => {
+    canvas.addEventListener('click', (e) => {
+      const t = toggleAt(e)
+      const was = pendingToggle
+      pendingToggle = null
+      if (t && was && was.key === t.it.key && was.col === t.col) {
+        if (t.col === 'read') void toggleRead([t.it])
+        else void toggleStar([t.it])
+        return
+      }
       if (pendingSingle) {
         anchor = pendingSingle
         select([pendingSingle])
@@ -351,7 +449,7 @@ export const table: Mountable & { focus(): void } = {
     canvas.addEventListener('dblclick', (e) => {
       const r = rowOf(e.target)
       const cell = (e.target as Element).closest<HTMLElement>('.stk-grid-td')
-      if (r?._item && cell?.dataset.col !== 'read' && cell?.dataset.col !== 'star') host.openReader(r._item.key)
+      if (r?._item && !toggleAt(e)) host.openReader(r._item.key)
     })
     canvas.addEventListener('contextmenu', (e) => {
       const r = rowOf(e.target)
@@ -395,26 +493,17 @@ export const table: Mountable & { focus(): void } = {
         x,
         y,
         [
-          ...(one ? [{ label: 'Open', run: () => host.openReader(one.key), disabled: !one.pdf }] : []),
+          ...(one ? [{ label: 'Open', run: () => host.openReader(one.key), disabled: !one.pdf, shortcut: '↩' }] : []),
           ...(one ? [{ label: 'Show in Finder', run: () => void api.reveal(one.key) }] : []),
           ...(one ? (['sep'] as const) : []),
-          { label: allRead ? 'Mark as unread' : 'Mark as read', run: () => bulk(items, { read: allRead ? 'unread' : 'read' }) },
-          { label: allStar ? 'Unstar' : 'Star', run: () => bulk(items, { starred: !allStar }) },
-          ...(items.some((i) => i.inbox && !i.proposedBy) ? [{ label: 'Move out of Inbox', run: () => bulk(items.filter((i) => !i.proposedBy), { inbox: false }) }] : []),
+          { label: allRead ? 'Mark as unread' : 'Mark as read', run: () => void toggleRead(items), shortcut: 'R' },
+          { label: allStar ? 'Unstar' : 'Star', run: () => void toggleStar(items), shortcut: 'S' },
+          ...(items.some((i) => i.inbox && !i.proposedBy) ? [{ label: 'Move out of New arrivals', run: () => bulk(items.filter((i) => !i.proposedBy), { inbox: false }) }] : []),
           'sep',
-          {
-            label: one ? `Copy \\cite{${one.key}}` : 'Copy \\cite{…}',
-            run: async () => {
-              const t = `\\cite{${keys.join(',')}}`
-              if (await copyText(t)) host.status(`Copied ${t}`)
-            }
-          },
-          {
-            label: 'Copy BibTeX',
-            run: async () => {
-              if (await copyText(await api.exportBibtex(keys))) host.status(`Copied BibTeX for ${plural(keys.length, 'paper')}.`)
-            }
-          }
+          { label: one ? `Copy \\cite{${one.key}}` : `Copy \\cite{…} for ${items.length}`, run: () => void copyCite(keys), shortcut: '⌘C' },
+          { label: 'Copy BibTeX', run: () => void copyBibtex(keys), shortcut: '⇧⌘C' },
+          'sep',
+          { label: 'Move to Trash…', run: () => void host.trashItems(keys), danger: true, shortcut: '⌘⌫' }
         ],
         scroller
       )
@@ -423,6 +512,44 @@ export const table: Mountable & { focus(): void } = {
     async function bulk(items: Item[], patch: Partial<Item>): Promise<void> {
       if (items.length) await api.updateItems(items.map((i) => i.key), patch)
     }
+
+    /** Put each item's field back as it was (grouped, so it's one call per old value). */
+    async function restore<K extends 'read' | 'starred'>(before: [string, Item[K]][], field: K): Promise<void> {
+      const groups = new Map<Item[K], string[]>()
+      for (const [k, v] of before) groups.set(v, [...(groups.get(v) ?? []), k])
+      for (const [v, keys] of groups) await api.updateItems(keys, { [field]: v ?? (field === 'starred' ? false : 'unread') } as Partial<Item>)
+    }
+
+    const named = (items: Item[]): string => (items.length === 1 ? `“${short(items[0])}”` : plural(items.length, 'paper'))
+
+    async function toggleRead(items: Item[]): Promise<void> {
+      if (!items.length) return
+      const to = items.every((i) => i.read === 'read') ? 'unread' : 'read'
+      const before = items.map((i): [string, Item['read']] => [i.key, i.read])
+      await bulk(items, { read: to })
+      host.status(`Marked ${named(items)} as ${to}.`, { undo: () => restore(before, 'read') })
+    }
+
+    async function toggleStar(items: Item[]): Promise<void> {
+      if (!items.length) return
+      const on = !items.every((i) => i.starred)
+      const before = items.map((i): [string, Item['starred']] => [i.key, !!i.starred])
+      await bulk(items, { starred: on })
+      host.status(`${on ? 'Starred' : 'Unstarred'} ${named(items)}.`, { undo: () => restore(before, 'starred') })
+    }
+
+    async function copyCite(keys: string[]): Promise<void> {
+      if (!keys.length) return
+      const t = `\\cite{${keys.join(',')}}`
+      if (await copyText(t)) host.status(`Copied ${t}`)
+    }
+
+    async function copyBibtex(keys: string[]): Promise<void> {
+      if (!keys.length) return
+      if (await copyText(await api.exportBibtex(keys))) host.status(`Copied BibTeX for ${plural(keys.length, 'paper')}.`)
+    }
+
+    const selectedItems = (): Item[] => store.selection.map((k) => store.item(k)).filter((i): i is Item => !!i)
 
     // ---------- Keyboard
     function onKey(e: KeyboardEvent): boolean {
@@ -448,6 +575,12 @@ export const table: Mountable & { focus(): void } = {
       else if (e.key === 'PageDown') move(ci + page)
       else if (e.key === 'PageUp') move(ci - page)
       else if (mod && e.key.toLowerCase() === 'a') select(rows.map((r) => r.key))
+      else if (mod && (e.key === 'Backspace' || e.key === 'Delete') && store.selection.length) void host.trashItems([...store.selection])
+      else if (mod && !e.altKey && e.key.toLowerCase() === 'c' && store.selection.length && !textSelected()) {
+        if (e.shiftKey) void copyBibtex([...store.selection])
+        else void copyCite([...store.selection])
+      } else if (!mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 's' && store.selection.length) void toggleStar(selectedItems())
+      else if (!mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'r' && store.selection.length) void toggleRead(selectedItems())
       else if (e.key === 'Enter' && cur) host.openReader(cur)
       else if (e.key === 'Escape' && store.selection.length) select([])
       else if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
@@ -458,6 +591,7 @@ export const table: Mountable & { focus(): void } = {
       e.preventDefault()
       return true
     }
+    const textSelected = (): boolean => !!window.getSelection()?.toString()
     scroller.addEventListener('keydown', (e) => {
       if (onKey(e)) e.stopPropagation()
     })
@@ -465,7 +599,8 @@ export const table: Mountable & { focus(): void } = {
     window.addEventListener('keydown', (e) => {
       if (store.view !== 'table' || root.hidden) return
       if (document.activeElement && document.activeElement !== document.body) return
-      if (/^(Arrow(Up|Down)|Home|End|PageUp|PageDown|Enter)$/.test(e.key) || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a')) {
+      const mod = e.metaKey || e.ctrlKey
+      if (/^(Arrow(Up|Down)|Home|End|PageUp|PageDown|Enter)$/.test(e.key) || (mod && /^(a|c|Backspace|Delete)$/i.test(e.key)) || (!mod && /^[sr]$/i.test(e.key))) {
         if (onKey(e)) scroller.focus({ preventScroll: true })
       }
     })
@@ -478,25 +613,24 @@ export const table: Mountable & { focus(): void } = {
       const changed = s !== lastSource
       lastSource = s
       refresh(!changed)
-      if (changed) {
-        // A new list: keep only the selected papers it shows.
-        const keep = store.selection.filter((k) => index.has(k))
-        if (keep.length !== store.selection.length) store.select(keep)
-      }
+      // A new list or a new search: keep only the selected papers it still shows, so actions never touch hidden ones.
+      const keep = store.selection.filter((k) => index.has(k))
+      if (keep.length !== store.selection.length) store.select(keep)
     })
     store.on('selection', () => {
       sel = new Set(store.selection)
       if (!store.selection.length) anchor = null
       else if (!anchor || !sel.has(anchor)) anchor = store.selection[0]
-      draw()
       const cur = store.selection[store.selection.length - 1]
       if (cur && !root.hidden && document.activeElement !== scroller) scrollIntoView(cur)
+      draw()
     })
     store.on('view', () => {
       if (store.view === 'table') requestAnimationFrame(draw)
     })
 
     applyWidths()
+    fit()
     buildHead()
     refresh(false)
     // For trying the table with a big library in the browser build: __stacksStore.setSnapshot(...)

@@ -1,7 +1,30 @@
-// Quick add: "+ Add" in the toolbar, or ⌘K. One field for a DOI, arXiv ID, URL or pasted BibTeX.
+// Quick add: "+ Add" in the toolbar, or ⌘K. One field for a DOI, arXiv ID, URL or pasted BibTeX, and buttons that open
+// the system's file dialog for PDFs (⌘O) or a BibTeX file. While a collection is open in the table, adds go into it.
 import { AppHost, Mountable } from '../contracts'
+import { plainError } from '../ui/errors'
+import { Store } from '../store'
 import { h, icon, plural } from './dom'
 import './quick-add.css'
+
+/** The collection an add from the table goes to: the one the sidebar has open, in the table view. */
+export function openCollection(store: Store): { id: string; name: string } | null {
+  const s = store.source
+  if (store.view !== 'table' || s.kind !== 'collection') return null
+  const c = store.snap?.collections.find((x) => x.id === s.id)
+  return c ? { id: c.id, name: c.name } : null
+}
+
+/** Open the system's file dialog for PDFs or reference files and add what's chosen (into the open collection). */
+export async function chooseAndAdd(host: AppHost, kind: 'pdf' | 'bib'): Promise<void> {
+  let paths: string[]
+  try {
+    paths = await host.api.chooseFiles(kind)
+  } catch (err) {
+    host.status(`Couldn't open the file dialog: ${plainError(err)}.`, { error: true })
+    return
+  }
+  if (paths.length) await host.addFiles(paths, openCollection(host.store)?.id)
+}
 
 export const quickAdd: Mountable & { open(): void } = {
   open: () => undefined,
@@ -13,9 +36,17 @@ export const quickAdd: Mountable & { open(): void } = {
     const go = h('button.stk-qa-go', { type: 'button' }, 'Add')
     const result = h('div.stk-qa-result', { role: 'status', 'aria-live': 'polite' })
     const hint = h('div.stk-qa-hint')
-    const setHint = (): void => void (hint.textContent = /^\s*@/.test(input.value) ? '⌘Return to add the BibTeX · Esc to close' : 'Return to add · Esc to close')
+    const setHint = (): void => {
+      const c = openCollection(store)
+      const where = c ? ` to “${c.name}”` : ''
+      hint.textContent = /^\s*@/.test(input.value) ? `⌘Return to add the BibTeX${where} · Esc to close` : `Return to add${where} · Esc to close`
+    }
     setHint()
-    pop.append(h('div.stk-qa-row', null, input, go), result, hint)
+    const pdfs = h('button.stk-qa-file', { type: 'button', title: 'Choose PDFs to add (⌘O)' }, 'Choose PDFs…')
+    const bib = h('button.stk-qa-file', { type: 'button', title: 'Import a BibTeX, RIS, EndNote XML or CSL JSON file' }, 'Import BibTeX…')
+    pdfs.onclick = () => (close(false), void chooseAndAdd(host, 'pdf'))
+    bib.onclick = () => (close(false), void chooseAndAdd(host, 'bib'))
+    pop.append(h('div.stk-qa-row', null, input, go), result, h('div.stk-qa-files', null, h('span', null, 'Or add files:'), pdfs, bib), hint)
     slot.append(btn)
     document.body.append(pop)
     let busy = false
@@ -32,6 +63,7 @@ export const quickAdd: Mountable & { open(): void } = {
       btn.setAttribute('aria-expanded', 'true')
       result.replaceChildren()
       result.className = 'stk-qa-result'
+      setHint()
       input.focus()
       input.select()
     }
@@ -62,16 +94,17 @@ export const quickAdd: Mountable & { open(): void } = {
       busy = true
       go.disabled = true
       say(/^@/.test(text) ? 'Reading BibTeX…' : 'Looking it up…', 'busy')
+      const into = openCollection(store)
       try {
-        const r = await api.addText(text)
+        const r = await api.addText(text, into ? { collection: into.id } : undefined)
         if (!r.ok) {
           say(r.error, 'error')
-          host.status(r.error)
+          host.status(r.error, { error: true })
           return
         }
         const parts: string[] = []
-        if (r.keys.length) parts.push(`Added ${plural(r.keys.length, 'paper')} to the Inbox`)
-        if (r.duplicates.length) parts.push(`${plural(r.duplicates.length, 'paper')} already in the library`)
+        if (r.keys.length) parts.push(`Added ${plural(r.keys.length, 'paper')} to ${into ? `“${into.name}”` : 'New arrivals'}`)
+        if (r.duplicates.length) parts.push(`${plural(r.duplicates.length, 'paper')} already in the library${into ? `, now also in “${into.name}”` : ''}`)
         const msg = `${parts.join('; ')}.`
         host.status(msg)
         say(msg, 'ok')
@@ -80,7 +113,7 @@ export const quickAdd: Mountable & { open(): void } = {
           const show = h('button.stk-qa-show', { type: 'button' }, 'Show')
           show.onclick = () => {
             store.setView('table')
-            store.setSource(r.keys.length ? { kind: 'inbox' } : { kind: 'all' })
+            store.setSource(into ? { kind: 'collection', id: into.id } : r.keys.length ? { kind: 'inbox' } : { kind: 'all' })
             // The new item may not be in the snapshot yet: select it once it is.
             if (keys.every((k) => store.item(k))) store.select(keys)
             else {
@@ -98,7 +131,7 @@ export const quickAdd: Mountable & { open(): void } = {
         grow()
         setHint()
       } catch (err) {
-        say(`Couldn't add it: ${(err as Error).message}`, 'error')
+        say(`Couldn't add it: ${plainError(err)}.`, 'error')
       } finally {
         busy = false
         go.disabled = false
@@ -135,9 +168,15 @@ export const quickAdd: Mountable & { open(): void } = {
     })
     addEventListener('resize', () => !pop.hidden && place())
     addEventListener('keydown', (e) => {
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return
+      const k = e.key.toLowerCase()
+      if (k === 'k') {
         e.preventDefault()
         open()
+      } else if (k === 'o' && store.view !== 'reader') {
+        e.preventDefault()
+        close(false)
+        void chooseAndAdd(host, 'pdf')
       }
     })
   }

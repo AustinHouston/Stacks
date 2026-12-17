@@ -17,6 +17,15 @@
 .stk-banner-text { display: flex; flex-direction: column; gap: 1px; font-size: 12px; color: var(--muted); }
 .stk-banner-text strong { font-size: 13px; font-weight: 600; color: var(--text); }
 .stk-banner-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.stk-banner + .stk-banner { margin-top: 8px; }
+/* Guessed details: a warning, tinted from the warning hue; the text stays body colour for contrast. */
+.stk-banner.warn {
+  border-color: color-mix(in srgb, var(--warning) 55%, var(--border));
+  background: color-mix(in srgb, var(--warning) 12%, var(--panel));
+}
+.stk-banner.warn .stk-banner-text { color: var(--text); }
+.stk-banner-row { display: flex; align-items: flex-start; gap: 8px; }
+.stk-banner-ico { width: 16px; height: 16px; flex: none; margin-top: 1px; color: var(--warning); }
 
 /* Buttons (OpenTex: 6px corners, quiet unless primary) */
 .stk-btn {
@@ -40,6 +49,9 @@
 .stk-btn.primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.08); }
 .stk-btn.ghost { border-color: transparent; background: none; }
 .stk-btn.ghost:hover:not(:disabled) { background: var(--panelAlt); }
+.stk-btn.danger { color: var(--error); }
+.stk-btn .ico { width: 14px; height: 14px; flex: none; }
+.stk-btn:focus-visible, .stk-pips:focus-visible, .stk-f-more:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 select.stk-btn { appearance: none; -webkit-appearance: none; text-align: left; padding-right: 22px; background-image: none; }
 
 /* Title, authors */
@@ -62,9 +74,9 @@ select.stk-btn { appearance: none; -webkit-appearance: none; text-align: left; p
   padding: 2px 4px;
   resize: none;
   overflow: hidden;
-  font-size: 14px;
+  font-size: 16px;
   font-weight: 600;
-  line-height: 1.35;
+  line-height: 1.3;
 }
 .stk-insp-title:hover,
 .stk-insp-authors:hover,
@@ -116,20 +128,23 @@ select.stk-btn { appearance: none; -webkit-appearance: none; text-align: left; p
   max-height: 160px;
 }
 
-/* Read state and rating */
-.stk-insp-state { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px 2px; }
-.stk-seg { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
-.stk-seg button { border: 0; background: var(--bg); padding: 2px 10px; height: 24px; font-size: 12px; color: var(--muted); cursor: pointer; }
-.stk-seg button + button { border-left: 1px solid var(--border); }
-.stk-seg button:hover { color: var(--text); }
-.stk-seg button[aria-checked='true'] { background: var(--panelAlt); color: var(--text); font-weight: 600; }
-.stk-rating { display: inline-flex; }
-.stk-rating button { display: grid; place-items: center; width: 20px; height: 22px; padding: 0; border: 0; background: none; color: color-mix(in srgb, var(--muted) 60%, transparent); cursor: pointer; }
-.stk-rating button .ico { width: 13px; height: 13px; }
-.stk-rating button.on { color: var(--text); }
-.stk-rating button.on .ico { fill: currentColor; }
-.stk-rating:hover button { color: var(--muted); }
-.stk-rating:hover button.on { color: var(--text); }
+/* Read state (ui/read-state.ts) and rating pips. The star belongs to the title alone. */
+.stk-insp-state { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; padding: 10px 12px 2px; }
+.stk-rating { display: inline-flex; align-items: center; gap: 4px; }
+.stk-rating-label { font-size: 12px; color: var(--muted); }
+.stk-pips { display: inline-flex; align-items: center; height: 24px; padding: 0 2px; border-radius: 6px; cursor: pointer; }
+.stk-pip { display: grid; place-items: center; width: 12px; height: 24px; }
+.stk-pip::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid var(--muted);
+  box-sizing: border-box;
+}
+.stk-pip.on::before { background: var(--text); border-color: var(--text); }
+.stk-pips:hover .stk-pip::before { border-color: var(--text); }
+.stk-pips:hover .stk-pip:hover ~ .stk-pip::before { border-color: var(--muted); }
 
 /* Sections */
 .stk-sec { margin-top: 14px; border-top: 1px solid var(--border); }
@@ -155,6 +170,28 @@ select.stk-btn { appearance: none; -webkit-appearance: none; text-align: left; p
 .stk-f-label[hidden] + * { display: none; }
 .stk-f-input { width: calc(100% + 5px); margin-left: -5px; height: 24px; padding: 0 4px; font-size: 13px; }
 select.stk-f-input { padding: 0 2px; cursor: pointer; }
+.stk-f-input.invalid, .stk-f-input.invalid:focus { border-color: var(--error); }
+.stk-f-error { grid-column: 2; margin: 0 0 4px; font-size: 12px; line-height: 1.35; color: var(--error); }
+.stk-f-label[hidden], .stk-f-input[hidden], .stk-f-error[hidden], .stk-f-more[hidden] { display: none; }
+.stk-f-more {
+  grid-column: 2;
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  margin-left: -5px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.stk-f-more .ico { width: 12px; height: 12px; }
+.stk-f-more:hover { background: color-mix(in srgb, var(--panelAlt) 60%, transparent); }
 textarea.stk-f-input.wrap { display: block; height: auto; min-height: 24px; padding: 3px 4px; line-height: 16px; resize: none; overflow: hidden; }
 .stk-f-static { font-size: 13px; line-height: 24px; color: var(--text); font-variant-numeric: tabular-nums; }
 .stk-f-link {
@@ -219,6 +256,9 @@ textarea.stk-f-input.wrap { display: block; height: auto; min-height: 24px; padd
 .stk-chip-x { display: grid; place-items: center; width: 18px; height: 20px; padding: 0; border: 0; background: none; color: var(--muted); cursor: pointer; border-radius: 0 4px 4px 0; }
 .stk-chip-x:hover { color: var(--text); background: var(--panelAlt); }
 .stk-chip-x .ico { width: 10px; height: 10px; stroke-width: 1.8; }
+/* The last tag, marked by one Backspace in the empty field; a second removes it. */
+.stk-chip.armed { border-color: var(--error); background: color-mix(in srgb, var(--error) 12%, var(--bg)); }
+.stk-chip.armed .stk-chip-x { color: var(--error); }
 .stk-chip-input {
   flex: 1;
   min-width: 80px;
@@ -293,6 +333,10 @@ textarea.stk-f-input.wrap { display: block; height: auto; min-height: 24px; padd
 .stk-file-line.none { align-items: flex-start; }
 .stk-file-line.none .stk-muted { white-space: normal; }
 .stk-file-actions { display: flex; gap: 6px; }
+
+/* The end of the panel: removing the paper, set apart from everything else. */
+.stk-insp-foot { margin-top: 18px; padding: 10px 12px 0; border-top: 1px solid var(--border); }
+.stk-insp-foot .stk-btn { margin-left: -6px; }
 
 .stk-abstract { margin: 0; font-size: 12px; line-height: 1.55; color: var(--text); }
 

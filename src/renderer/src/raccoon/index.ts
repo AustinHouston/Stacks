@@ -9,12 +9,12 @@
 //   sprites.ts the pixel art: hand-drawn part grids and posed parts (see its header)
 //   rig.ts     the little raster the parts are built on
 //   draw.ts    painting it all, with its props and marks
-import type { Paint, Raccoon, RaccoonEvent, RaccoonHost } from '../contracts'
+import type { Paint, Raccoon, RaccoonEvent } from '../contracts'
 import { BITS, REACTIONS } from './bits'
-import { Brain, BrainOptions, Look } from './brain'
+import { Brain, BrainOptions, Look, RaccoonHostMore } from './brain'
 import { drawLook, figureFor } from './draw'
 
-export type { BrainOptions, Look }
+export type { BrainOptions, Look, RaccoonHostMore }
 
 /** The contract, plus lab-only handles for testing in isolation. */
 export interface RaccoonDebug extends Raccoon {
@@ -42,7 +42,7 @@ function safeReducedMotion(): boolean {
   }
 }
 
-export function createRaccoon(host: RaccoonHost, opts: BrainOptions = {}): RaccoonDebug {
+export function createRaccoon(host: RaccoonHostMore, opts: BrainOptions = {}): RaccoonDebug {
   const brain = new Brain(host, { reducedMotion: safeReducedMotion, ...opts })
   let look: Look | null = null
   let key = ''

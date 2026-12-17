@@ -71,6 +71,20 @@ const handlers: Handlers = {
   acceptProposal: async (keys) => (await ready()).acceptProposal(strs(keys)),
   rejectProposal: async (keys) => (await ready()).rejectProposal(strs(keys)),
   exportBibtex: async (keys) => (await ready()).exportBibtex(strs(keys)),
+  chooseFiles: async (kind) => {
+    const bib = kind === 'bib'
+    const win = BrowserWindow.getFocusedWindow()
+    const opts: Electron.OpenDialogOptions = {
+      title: bib ? 'Import references' : 'Add PDFs',
+      buttonLabel: bib ? 'Import' : 'Add',
+      properties: ['openFile', 'multiSelections'],
+      filters: bib
+        ? [{ name: 'References (BibTeX, RIS, EndNote XML, CSL JSON)', extensions: ['bib', 'bibtex', 'ris', 'nbib', 'xml', 'json'] }]
+        : [{ name: 'PDFs', extensions: ['pdf'] }]
+    }
+    const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+    return r.canceled ? [] : r.filePaths
+  },
   reveal: async (key) => {
     const l = await ready()
     if (key) shell.showItemInFolder(join(l.root, 'items', str(key)))

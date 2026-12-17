@@ -1,0 +1,25 @@
+/* The read-state segmented control (ui/read-state.ts). */
+.rs-seg {
+  display: inline-flex;
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--bg);
+}
+.rs-seg button {
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.rs-seg button + button { border-left: 1px solid var(--border); }
+.rs-seg button:hover { color: var(--text); background: color-mix(in srgb, var(--panelAlt) 60%, transparent); }
+.rs-seg button[aria-checked='true'] { background: var(--panelAlt); color: var(--text); font-weight: 600; }
+.rs-seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; position: relative; }
+.rs-seg.sm button { height: 22px; padding: 0 8px; font-size: 11px; }

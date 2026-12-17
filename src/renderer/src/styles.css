@@ -101,3 +101,93 @@ body[data-view='reader'] #inspector { display: none; }
 body.file-drag #drop-hint { display: flex; }
 body.file-drag #middle { box-shadow: inset 0 0 0 2px var(--accent); }
 body.file-drag[data-view='reader'] #drop-hint, body.file-drag[data-view='reader'] #middle { display: none; box-shadow: none; }
+
+/* Status bar: Undo and dismiss buttons, sticky errors */
+#status.is-error { color: var(--error); }
+#status button {
+  font: inherit; font-size: 11px; padding: 0 6px; margin-left: 4px; height: 18px;
+  border: 1px solid var(--border); border-radius: 4px; background: var(--panel); color: var(--text); cursor: pointer;
+}
+#status button:hover { background: var(--panelAlt, var(--panel)); }
+#status .status-dismiss { border-color: transparent; background: transparent; color: var(--muted); }
+
+/* Confirmation sheet */
+.confirm-sheet {
+  width: min(380px, calc(100vw - 48px)); padding: 20px 20px 16px; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--panel); color: var(--text); box-shadow: 0 12px 40px rgb(0 0 0 / 0.25);
+}
+.confirm-sheet::backdrop { background: rgb(0 0 0 / 0.25); }
+.confirm-sheet h2 { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
+.confirm-sheet p { margin: 0 0 16px; font-size: 13px; line-height: 1.45; color: var(--muted); }
+.confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.confirm-actions button {
+  font: inherit; font-size: 13px; padding: 5px 14px; border-radius: 6px; border: 1px solid var(--border);
+  background: var(--bg); color: var(--text); cursor: pointer;
+}
+.confirm-actions .is-primary { background: var(--accent); border-color: var(--accent); color: var(--accentText, #fff); }
+.confirm-actions .is-danger { background: var(--error); border-color: var(--error); color: #fff; }
+
+/* Headings for screen readers (the library's name, each column), and anything else that's only for them. */
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+  clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0;
+}
+
+/* Sidebar and details toggles (⌥⌘S, ⌥⌘I). They only mean something in the table. */
+.panel-toggle {
+  display: grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0;
+  border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer;
+}
+.panel-toggle:hover { background: var(--panelAlt); color: var(--text); }
+.panel-toggle svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; }
+.panel-toggle svg .fill { fill: currentColor; stroke: none; opacity: 0.35; }
+.panel-toggle[aria-expanded='false'] svg .fill { opacity: 0; }
+body:not([data-view='table']) .panel-toggle { display: none; }
+body[data-view='table'].no-sidebar .columns { grid-template-columns: 1fr var(--inspector-w); }
+body[data-view='table'].no-inspector .columns { grid-template-columns: var(--sidebar-w) 1fr; }
+body[data-view='table'].no-sidebar.no-inspector .columns { grid-template-columns: 1fr; }
+body[data-view='table'].no-sidebar #sidebar,
+body[data-view='table'].no-inspector #inspector { display: none; }
+
+/* In the reader, its own bar has the controls: the library's search and the view switch step aside. */
+body[data-view='reader'] .toolbar .search,
+body[data-view='reader'] .toolbar .seg { display: none; }
+
+/* Menu items with a shortcut reminder at the right. */
+.stk-menu-item:has(.stk-menu-key) { display: flex; align-items: baseline; justify-content: space-between; gap: 24px; }
+.stk-menu-key { color: var(--muted); font-size: 12px; letter-spacing: 0.02em; }
+.stk-menu-item.danger .stk-menu-key { color: inherit; opacity: 0.8; }
+
+/* The "?" in the status bar, and the shortcuts sheet it opens. */
+.status-help {
+  display: grid; place-items: center; width: 18px; height: 18px; margin-left: 6px; padding: 0;
+  border: 1px solid var(--border); border-radius: 50%; background: transparent; color: var(--muted);
+  font: 600 11px/1 system-ui, -apple-system, sans-serif; cursor: pointer;
+}
+.status-help:hover { color: var(--text); background: var(--panelAlt); }
+.shortcuts-sheet {
+  width: min(760px, calc(100vw - 48px)); max-height: calc(100vh - 80px); padding: 0; overflow: hidden;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--panel); color: var(--text);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 0.25);
+}
+.shortcuts-sheet[open] { display: flex; flex-direction: column; }
+.shortcuts-sheet::backdrop { background: rgb(0 0 0 / 0.25); }
+.shortcuts-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 14px 16px 12px 20px; border-bottom: 1px solid var(--border);
+}
+.shortcuts-head h2 { margin: 0; font-size: 14px; font-weight: 600; }
+.shortcuts-close {
+  font: inherit; font-size: 13px; padding: 4px 14px; border-radius: 6px; border: 1px solid var(--border);
+  background: var(--bg); color: var(--text); cursor: pointer;
+}
+.shortcuts-body { overflow: auto; padding: 8px 20px 20px; columns: 2 300px; column-gap: 32px; }
+.shortcuts-body section { break-inside: avoid; padding-top: 12px; }
+.shortcuts-body h3 { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.shortcuts-body dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; font-size: 12px; }
+.shortcuts-body dt { display: flex; gap: 4px; justify-content: flex-end; white-space: nowrap; }
+.shortcuts-body dd { margin: 0; line-height: 18px; }
+.shortcuts-body kbd {
+  display: inline-block; min-width: 18px; padding: 0 5px; border: 1px solid var(--border); border-radius: 4px;
+  background: var(--bg); font: 11px/16px system-ui, -apple-system, sans-serif; text-align: center; color: var(--text);
+}

@@ -10,6 +10,7 @@
   font-size: 13px;
 }
 .stk-grid-sheet { position: relative; min-width: var(--minw, 0); }
+.stk-grid.no-items .stk-grid-sheet { min-width: 0; } /* an empty library has no columns to scroll to */
 .stk-grid-cols {
   display: grid;
   grid-template-columns: var(--cols);
@@ -29,6 +30,12 @@
 .stk-grid-th {
   position: relative;
   display: flex;
+  min-width: 0;
+  height: 25px;
+}
+.stk-grid-thb {
+  flex: 1;
+  display: flex;
   align-items: center;
   gap: 2px;
   min-width: 0;
@@ -42,6 +49,7 @@
   cursor: default;
   white-space: nowrap;
 }
+.stk-grid-thb:focus-visible { outline-offset: -2px; }
 .stk-grid-th + .stk-grid-th::before {
   content: '';
   position: absolute;
@@ -51,16 +59,20 @@
   width: 1px;
   background: var(--border);
 }
-.stk-grid-th:hover { color: var(--text); background: color-mix(in srgb, var(--panelAlt) 50%, transparent); }
-.stk-grid-th.sorted { color: var(--text); font-weight: 600; }
-.stk-grid-th.al-end { justify-content: flex-end; }
-.stk-grid-th.al-center { justify-content: center; padding: 0; }
+.stk-grid-thb:hover { color: var(--text); background: color-mix(in srgb, var(--panelAlt) 50%, transparent); }
+.stk-grid-th.sorted .stk-grid-thb { color: var(--text); font-weight: 600; }
+.stk-grid-th.al-end .stk-grid-thb { justify-content: flex-end; }
+.stk-grid-th.al-center .stk-grid-thb { justify-content: center; padding: 0; }
 .stk-grid-th.al-center::before { display: none; }
 .stk-grid-thl { overflow: hidden; text-overflow: ellipsis; }
 .stk-grid-th .ico { width: 13px; height: 13px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .stk-grid-th .ico.sort { width: 12px; height: 12px; stroke-width: 1.8; }
 .stk-grid-th .ico.hd-read { stroke: none; fill: currentColor; }
 .stk-grid-th.al-end .ico.sort { order: -1; }
+
+/* Columns stepped out of the way while the table is narrow (grid.ts fit()). */
+.stk-grid[data-hide~='journal'] [data-col='journal'],
+.stk-grid[data-hide~='added'] [data-col='added'] { display: none; }
 .stk-grid-grip {
   position: absolute;
   top: 0;
@@ -105,15 +117,15 @@ body.stk-resizing, body.stk-resizing * { cursor: col-resize !important; }
 .stk-grid-td[data-col='title'] { display: flex; align-items: center; gap: 6px; }
 .stk-title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
-/* Read dot: unread is the accent, reading is half, read is empty (a ring on hover). */
+/* Read dot: unread is the accent, reading is half, read is a faint ring (full on hover), so it's findable at rest. */
 .stk-dot { width: 8px; height: 8px; border-radius: 50%; }
 .stk-dot.unread { background: var(--accent); }
 .stk-dot.reading { background: linear-gradient(90deg, var(--accent) 50%, transparent 50%); box-shadow: inset 0 0 0 1px var(--accent); }
-.stk-dot.read { box-shadow: inset 0 0 0 1px transparent; }
+.stk-dot.read { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--muted) 25%, transparent); }
 .stk-grid-row:hover .stk-dot.read { box-shadow: inset 0 0 0 1px var(--muted); }
 
-/* Star: filled amber when on, an outline on hover when off. */
-.stk-star { width: 14px; height: 14px; fill: none; stroke: transparent; stroke-width: 1.5; stroke-linejoin: round; }
+/* Star: filled amber when on, a faint outline at rest and a full one on hover when off. */
+.stk-star { width: 14px; height: 14px; fill: none; stroke: color-mix(in srgb, var(--muted) 25%, transparent); stroke-width: 1.5; stroke-linejoin: round; }
 .stk-grid-row:hover .stk-star { stroke: var(--muted); }
 .stk-star.on, .stk-grid-row:hover .stk-star.on { fill: var(--warning); stroke: var(--warning); }
 
@@ -130,6 +142,8 @@ body.stk-resizing, body.stk-resizing * { cursor: col-resize !important; }
   color: var(--muted);
 }
 .stk-mark.retracted { color: var(--error); border-color: color-mix(in srgb, var(--error) 45%, transparent); }
+.stk-mark.unverified { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 45%, transparent); }
+.stk-grid-row.sel .stk-mark { color: var(--text); }
 .stk-grid-row.proposed .stk-title-text { color: color-mix(in srgb, var(--text) 75%, var(--muted)); }
 
 /* Empty states */
@@ -168,6 +182,21 @@ body.stk-resizing, body.stk-resizing * { cursor: col-resize !important; }
   cursor: pointer;
 }
 .stk-link:hover { text-decoration: underline; text-underline-offset: 2px; }
+.stk-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 12px; }
+.stk-empty-btn {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.stk-empty-btn:hover { background: var(--panelAlt); }
+.stk-empty-btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accentText); font-weight: 600; }
+.stk-empty-btn.primary:hover { filter: brightness(1.08); }
 
 .stk-drag-ghost {
   position: fixed;

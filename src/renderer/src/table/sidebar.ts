@@ -3,6 +3,8 @@
 import { Collection, Item, LibraryInfo } from '../../../shared/types'
 import { AppHost, Mountable } from '../contracts'
 import { Source } from '../store'
+import { confirmAction } from '../ui/confirm'
+import { couldnt } from '../ui/errors'
 import { DRAG_TYPE, h, icon, plural } from './dom'
 import { MenuItem, showMenu } from './menu'
 import './sidebar.css'
@@ -43,7 +45,7 @@ export const sidebar: Mountable = {
       const lib = section(null)
       const inboxN = count((i) => !!i.inbox)
       lib.append(
-        row({ kind: 'inbox' }, 'inbox', 'Inbox', inboxN ? { n: inboxN, badge: true } : undefined),
+        row({ kind: 'inbox' }, 'inbox', 'New arrivals', inboxN ? { n: inboxN, badge: true } : undefined),
         row({ kind: 'all' }, 'books', 'All papers', { n: count((i) => !i.proposedBy) }),
         row({ kind: 'unread' }, 'unread', 'Unread', { n: count((i) => i.read === 'unread' && !i.proposedBy) }),
         row({ kind: 'recent' }, 'clock', 'Recently read')
@@ -66,7 +68,7 @@ export const sidebar: Mountable = {
         const children = kids(c.id)
         const open = !collapsed.has(`c:${c.id}`)
         if (editing?.kind === 'rename' && editing.id === c.id) {
-          into.append(editRow(depth, c.name, (name) => api.updateCollection(c.id, { name }).then(() => host.status(`Renamed to “${name}”.`))))
+          into.append(editRow(depth, c.name, (name) => api.updateCollection(c.id, { name }).then(() => host.status(`Renamed to “${name}”.`, { undo: () => api.updateCollection(c.id, { name: c.name }).then(() => undefined, fail('undo')) }))))
         } else {
           const r = row({ kind: 'collection', id: c.id }, 'folder', c.name, { n: colCount.get(c.id) ?? 0 }, depth)
           r.dataset.collection = c.id
@@ -88,7 +90,7 @@ export const sidebar: Mountable = {
         const id = `r:${r}`
         const open = !collapsed.has(id)
         if (showRowHeads) {
-          const head = h('div.stk-side-rowhead', { role: 'treeitem', tabindex: -1, 'aria-expanded': String(open), 'data-key': id })
+          const head = h('div.stk-side-rowhead', { role: 'treeitem', tabindex: -1, 'aria-expanded': String(open), 'aria-level': 1, 'aria-label': `${r}, row`, 'data-key': id })
           head.append(h('span.stk-side-rowname', null, r))
           addDisclosure(head, id, open)
           head.onclick = () => toggle(id)
@@ -170,15 +172,19 @@ export const sidebar: Mountable = {
 
     function row(source: Source, ico: string, label: string, count?: { n: number; badge?: boolean; warn?: boolean }, depth = 0): HTMLElement {
       const sel = sameSource(source, store.source)
+      const shown = !!count && (count.n > 0 || !!count.badge)
       const r = h('div.stk-side-row', {
         role: 'treeitem',
         tabindex: -1,
         'aria-selected': String(sel),
+        'aria-level': depth + 1,
+        // An explicit name, so it reads "All papers, 27" rather than "All papers27".
+        'aria-label': shown ? `${label}, ${count!.n}` : label,
         'data-key': JSON.stringify(source),
         style: `--depth:${depth}`
       })
       r.append(h('span.stk-side-disc'), icon(ico, count?.warn ? 'warn' : ''), h('span.stk-side-label', { title: label }, label))
-      if (count && (count.n || count.badge)) r.append(h(count.badge ? 'span.stk-side-badge' : 'span.stk-side-count', null, String(count.n)))
+      if (shown) r.append(h(count!.badge ? 'span.stk-side-badge' : 'span.stk-side-count', { 'aria-hidden': 'true' }, String(count!.n)))
       r.onclick = (e) => {
         if ((e.target as Element).closest('.stk-side-disc')) return
         store.setSource(source)
@@ -218,7 +224,7 @@ export const sidebar: Mountable = {
         done = true
         const name = input.value.trim()
         editing = null
-        if (ok && name && name !== value) commit(name).catch((err) => host.status(`Couldn't save the collection: ${(err as Error).message}`))
+        if (ok && name && name !== value) commit(name).catch(fail('save the collection'))
         render()
       }
       input.onkeydown = (e) => {
@@ -236,7 +242,7 @@ export const sidebar: Mountable = {
     }
 
     function libraryRow(info: LibraryInfo, current: boolean): HTMLElement {
-      const r = h('div.stk-side-row.lib', { role: 'treeitem', tabindex: -1, 'aria-current': current ? 'true' : undefined, 'data-key': `lib:${info.root}` })
+      const r = h('div.stk-side-row.lib', { role: 'treeitem', tabindex: -1, 'aria-level': 1, 'aria-current': current ? 'true' : undefined, 'data-key': `lib:${info.root}` })
       const s = info.sign
       const kind = s.kind === 'cloud' ? 'cloud' : s.kind === 'local' ? 'local' : 'git'
       r.append(h('span.stk-side-disc'), icon(kind, 'sign'), h('span.stk-side-label', null, info.name))
@@ -250,7 +256,8 @@ export const sidebar: Mountable = {
       const where =
         s.kind === 'local' ? 'Local folder' : s.kind === 'git-local' ? 'Git, no remote' : s.kind === 'git-remote' ? `Git${s.remote ? `: ${s.remote}` : ''}` : `${s.cloud ?? 'Cloud'} folder`
       const extra = [s.dirty ? 'uncommitted changes' : '', s.ahead ? `${plural(s.ahead, 'commit')} to push` : '', s.behind ? `${plural(s.behind, 'commit')} to pull` : ''].filter(Boolean).join(', ')
-      r.title = `${info.root}\n${where}${extra ? `\n${extra}` : ''}${info.count !== undefined ? `\n${plural(info.count, 'item')}` : ''}${current ? '' : '\nClick to open'}`
+      r.title = `${info.root}\n${where}${extra ? `\n${extra}` : ''}${info.count !== undefined ? `\n${plural(info.count, 'paper')}` : ''}${current ? '' : '\nClick to open'}`
+      r.setAttribute('aria-label', [info.name, current ? 'open now' : '', where, extra].filter(Boolean).join(', '))
       r.onclick = async () => {
         if (current) return
         try {
@@ -258,7 +265,7 @@ export const sidebar: Mountable = {
           store.setSource({ kind: 'all' })
           host.status(`Opened ${info.name}.`)
         } catch (err) {
-          host.status(`Couldn't open ${info.name}: ${(err as Error).message}`)
+          host.status(couldnt(`open ${info.name}`, err), { error: true })
         }
       }
       return r
@@ -277,44 +284,98 @@ export const sidebar: Mountable = {
       host.status(`Made the collection “${c.name}”.`)
     }
 
+    const fail = (what: string) => (err: unknown) => host.status(couldnt(what, err), { error: true })
+
+    /** Ask, delete, then offer Undo, which rebuilds it: name, row, parent, papers, shelf order, sub-collections. */
+    async function deleteCollection(c: Collection): Promise<void> {
+      const snap = store.snap
+      if (!snap) return
+      const papers = snap.items.filter((i) => i.collections.includes(c.id)).map((i) => i.key)
+      const children = snap.collections.filter((x) => x.parent === c.id).map((x) => x.id)
+      const bits = [papers.length ? `${papers.length === 1 ? 'Its paper stays' : `Its ${papers.length} papers stay`} in the library.` : 'It has no papers.']
+      if (c.order?.length) bits.push('Its shelf order goes.')
+      if (children.length) bits.push(`${children.length === 1 ? 'Its sub-collection moves' : `Its ${children.length} sub-collections move`} up a level.`)
+      const ok = await confirmAction({ title: `Delete “${c.name}”?`, body: bits.join(' '), action: 'Delete Collection', danger: true })
+      if (!ok) return focusRow(`{"kind":"collection","id":${JSON.stringify(c.id)}}`)
+      const saved = structuredClone(c)
+      try {
+        await api.deleteCollection(c.id)
+      } catch (err) {
+        return fail('delete the collection')(err)
+      }
+      if (store.source.kind === 'collection' && store.source.id === c.id) store.setSource({ kind: 'all' })
+      host.status(`Deleted “${c.name}”. Its papers are still in the library.`, { undo: () => restoreCollection(saved, papers, children).catch(fail('bring the collection back')) })
+    }
+
+    async function restoreCollection(c: Collection, papers: string[], children: string[]): Promise<void> {
+      const made = await api.createCollection(c.name, c.parent, c.row)
+      for (const k of papers) {
+        const it = store.item(k)
+        if (it && !it.collections.includes(made.id)) await api.updateItem(k, { collections: [...it.collections, made.id] })
+      }
+      for (const id of children) if (store.snap?.collections.some((x) => x.id === id)) await api.updateCollection(id, { parent: made.id })
+      if (c.order?.length) await api.setOrder(made.id, c.order)
+      host.status(`Brought back “${made.name}”.`)
+    }
+
+    function focusRow(key: string): void {
+      treeRows().find((r) => r.dataset.key === key)?.focus()
+    }
+
     function collectionMenu(c: Collection, x: number, y: number, from: HTMLElement): void {
       const items: MenuItem[] = [
         { label: 'Rename', run: () => ((editing = { kind: 'rename', id: c.id }), render()) },
         { label: 'New collection inside', run: () => startNew(c.id, c.row) },
         'sep',
-        {
-          label: 'Delete collection',
-          danger: true,
-          run: async () => {
-            await api.deleteCollection(c.id)
-            if (store.source.kind === 'collection' && store.source.id === c.id) store.setSource({ kind: 'all' })
-            host.status(`Deleted “${c.name}”. Its papers are still in the library.`)
-          }
-        }
+        { label: 'Delete collection…', danger: true, run: () => void deleteCollection(c) }
       ]
       showMenu(x, y, items, from)
     }
 
     async function fileInto(c: Collection, keys: string[]): Promise<void> {
-      let n = 0
-      for (const k of keys) {
-        const it = store.item(k)
-        if (!it || it.collections.includes(c.id)) continue
-        await api.updateItem(k, { collections: [...it.collections, c.id] })
-        n++
+      const done: string[] = []
+      try {
+        for (const k of keys) {
+          const it = store.item(k)
+          if (!it || it.collections.includes(c.id)) continue
+          await api.updateItem(k, { collections: [...it.collections, c.id] })
+          done.push(k)
+        }
+      } catch (err) {
+        return fail('file the papers')(err)
       }
-      host.status(n ? `Added ${plural(n, 'paper')} to “${c.name}”.` : `Already in “${c.name}”.`)
+      if (!done.length) return host.status(`Already in “${c.name}”.`)
+      host.status(`Added ${plural(done.length, 'paper')} to “${c.name}”.`, {
+        undo: async () => {
+          for (const k of done) {
+            const it = store.item(k)
+            if (it) await api.updateItem(k, { collections: it.collections.filter((x) => x !== c.id) })
+          }
+        }
+      })
     }
 
     async function tagItems(tag: string, keys: string[]): Promise<void> {
-      let n = 0
-      for (const k of keys) {
-        const it = store.item(k)
-        if (!it || it.tags.includes(tag)) continue
-        await api.updateItem(k, { tags: [...it.tags, tag] })
-        n++
+      const done: string[] = []
+      try {
+        for (const k of keys) {
+          const it = store.item(k)
+          if (!it || it.tags.includes(tag)) continue
+          await api.updateItem(k, { tags: [...it.tags, tag] })
+          done.push(k)
+        }
+      } catch (err) {
+        return fail('tag the papers')(err)
       }
-      host.status(n ? `Tagged ${plural(n, 'paper')} “${tag}”.` : `Already tagged “${tag}”.`)
+      if (!done.length) return host.status(`Already tagged “${tag}”.`)
+      host.status(`Tagged ${plural(done.length, 'paper')} “${tag}”.`, {
+        undo: async () => {
+          for (const k of done) {
+            const it = store.item(k)
+            if (it) await api.updateItem(k, { tags: it.tags.filter((x) => x !== tag) })
+          }
+        }
+      })
     }
 
     /** Table rows dropped here call onDrop; with onFiles, PDFs dragged in from Finder are added here too. */
@@ -374,6 +435,10 @@ export const sidebar: Mountable = {
       else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && t.dataset.toggle) toggle(t.dataset.toggle, e.key === 'ArrowRight')
       else if (e.key === 'Enter' || e.key === ' ') t.click()
       else if (e.key === 'F2' && t.dataset.collection) ((editing = { kind: 'rename', id: t.dataset.collection }), render())
+      else if ((e.key === 'Delete' || (e.key === 'Backspace' && (e.metaKey || e.ctrlKey))) && t.dataset.collection) {
+        const c = store.snap?.collections.find((x) => x.id === t.dataset.collection)
+        if (c) void deleteCollection(c)
+      }
       else if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
         const r = t.getBoundingClientRect()
         t.dispatchEvent(new MouseEvent('contextmenu', { clientX: r.left + 24, clientY: r.bottom, bubbles: true }))

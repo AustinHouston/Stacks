@@ -441,6 +441,9 @@ export interface StageExtras {
   lamp?: Box // a room's floor lamp
   table?: Box // the triage room's table (its top is y)
   crates?: Box[] // the triage room's crates
+  /** Click targets to keep clear just now: what's under the pointer, the book card and its book. The brain
+   *  fills this in from the host each tick; resting spots keep off them. */
+  keepClear?: Box[]
 }
 
 export function extrasOf(g: StageGeometry): StageExtras {
@@ -450,7 +453,8 @@ export function extrasOf(g: StageGeometry): StageExtras {
     rug: e.rug && typeof e.rug.x0 === 'number' && e.rug.x1 > e.rug.x0 ? e.rug : undefined,
     lamp: okBox(e.lamp) ? e.lamp : undefined,
     table: okBox(e.table) ? e.table : undefined,
-    crates: Array.isArray(e.crates) ? e.crates.filter(okBox) : undefined
+    crates: Array.isArray(e.crates) ? e.crates.filter(okBox) : undefined,
+    keepClear: Array.isArray(e.keepClear) ? e.keepClear.filter(okBox) : undefined
   }
 }
 
@@ -474,10 +478,20 @@ export function coversBooks(g: StageGeometry, x: number): boolean {
   return (extrasOf(g).crates ?? []).some((k) => k.y + k.h > lo + 8 && k.y < g.floorY && over(k.x, k.x + k.w))
 }
 
-/** The nearest floor spot to x where it hides no books, keeps off the door and the cart; null if there is none. */
+/** Would it, standing on the floor at x, cover one of the click targets to keep clear? */
+export function coversTargets(g: StageGeometry, x: number): boolean {
+  const lo = g.floorY - TALL
+  return (extrasOf(g).keepClear ?? []).some((k) => x + HALF > k.x && x - HALF < k.x + k.w && k.y < g.floorY && k.y + k.h > lo)
+}
+
+/** The nearest floor spot to x where it hides no books or click targets, keeps off the door and the cart; null
+ *  if there is none. */
 export function clearSpot(g: StageGeometry, x: number): number | null {
   const blocked = (v: number): boolean =>
-    coversBooks(g, v) || (!!g.door && v + HALF > g.door.x && v - HALF < g.door.x + g.door.w) || (!!g.cart && v + HALF > g.cart.x && v - HALF < g.cart.x + g.cart.w)
+    coversBooks(g, v) ||
+    coversTargets(g, v) ||
+    (!!g.door && v + HALF > g.door.x && v - HALF < g.door.x + g.door.w) ||
+    (!!g.cart && v + HALF > g.cart.x && v - HALF < g.cart.x + g.cart.w)
   const x0 = clampX(g, x)
   for (let d = 0; d <= g.width; d += 3) {
     for (const v of [x0 - d, x0 + d]) if (v >= HALF && v <= g.width - HALF && !blocked(v)) return v

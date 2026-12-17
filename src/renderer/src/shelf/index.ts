@@ -8,15 +8,15 @@
 // scroll changes; each frame then copies it and draws what moves (the raccoon, a dragged book) on top.
 // Nothing draws while hidden.
 import './shelf.css'
-import { Item, LibrarySnapshot } from '../../../shared/types'
+import { Item, LibraryInfo, LibrarySnapshot } from '../../../shared/types'
 import { AppHost, Mountable, Paint, Raccoon, RaccoonEvent, RaccoonHost, StageGeometry } from '../contracts'
 import { showMenu, MenuItem } from '../table/menu'
 import { onTheme, reducedMotion } from '../theme'
 import { Bitmap } from './bitmap'
 import { BookBox, drawFlatBook, drawSpine, flatTexts, spineTexts } from './books'
-import { BookCard } from './card'
+import { BookCard, CardActions } from './card'
 import { drawHall, Hall, layoutHall, onCartAt, stackAt, StackBox } from './hall'
-import { moveKeys, onCart, plural, signText, stackGroups, StackSpec, UNSHELVED } from './order'
+import { moveKeys, onCart, plural, signText, spineName, spineYear, stackGroups, StackSpec, UNSHELVED } from './order'
 import { clearToneCache, palette, resetPalette } from './palette'
 import { bookAt, dropSpot, drawRoom, layoutRoom, LIFT, Room, RoomBook } from './room'
 import { Box, contains, DrawState, outline, SCENE_MIN_H } from './scene'
@@ -97,7 +97,9 @@ class ShelfView {
   private cv!: HTMLCanvasElement
   private ctx!: CanvasRenderingContext2D
   private tip!: HTMLDivElement
-  private empty!: HTMLDivElement
+  private list!: HTMLDivElement // what the canvas shows, as options for screen readers
+  private about!: HTMLDivElement
+  private live!: HTMLDivElement
   private raccoonBtn!: HTMLButtonElement
   private card!: BookCard
 
@@ -125,8 +127,10 @@ class ShelfView {
   private scrollMemory = new Map<string, number>()
   private hover: string | null = null
   private hoverBook: BookBox | null = null
-  private focusStack = -1
+  private hallFocus = -1 // keyboard focus in the hall: 0 the cart, 1 + i stack i, -1 none
   private focusVisible = false // the keyboard moved last: show a focus ring
+  private pointerFocus = false // the scroller took the focus from a click, not Tab
+  private under: Hit = null // what the pointer is over, ignoring the raccoon (it steps aside from it)
   private matchCache = new Map<string, boolean>()
   private wasEmptySearch = false
 
@@ -152,18 +156,31 @@ class ShelfView {
     this.host = app
     this.root = make('div', 'shelf-root', el)
     this.scroller = make('div', 'shelf-scroller', this.root)
+    // The scroller takes the keyboard focus. It's a listbox for screen readers: the options mirror what the
+    // canvas shows (the cart and the stacks, or a room's books), and aria-activedescendant follows the arrows.
+    this.scroller.tabIndex = 0
+    this.scroller.setAttribute('role', 'listbox')
+    this.scroller.setAttribute('aria-describedby', 'shelf-about')
     this.stage = make('div', 'shelf-stage', this.scroller)
     this.cv = make('canvas', 'shelf-canvas', this.stage)
-    this.cv.setAttribute('role', 'img')
+    this.cv.setAttribute('aria-hidden', 'true')
     this.ctx = this.cv.getContext('2d')!
+    this.list = make('div', 'shelf-sr', this.scroller)
+    this.about = make('div', 'shelf-sr', this.root)
+    this.about.id = 'shelf-about'
+    this.live = make('div', 'shelf-sr', this.root)
+    this.live.setAttribute('aria-live', 'polite')
+    this.scroller.addEventListener('pointerdown', () => (this.pointerFocus = true))
+    this.scroller.addEventListener('focus', () => this.onFocus())
+    this.scroller.addEventListener('blur', () => {
+      this.pointerFocus = false
+      if (this.focusVisible) (this.focusVisible = false), this.queueFrame()
+    })
     this.crumbs = make('nav', 'shelf-crumbs', this.root)
     this.crumbs.setAttribute('aria-label', 'Where you are')
     this.tip = make('div', 'shelf-tip', this.root)
     this.tip.hidden = true
-    this.empty = make('div', 'shelf-empty', this.root)
-    this.empty.textContent = 'No books yet. Drop PDFs anywhere to add them; they wait on the New arrivals cart.'
-    this.empty.hidden = true
-    this.card = new BookCard(this.root, app)
+    this.card = new BookCard(this.root, app, () => this.visible && this.scroller.focus({ preventScroll: true }))
     this.buildControls()
 
     // The raccoon loads on its own, so the shelf works even if it can't.
@@ -183,6 +200,7 @@ class ShelfView {
     store.on('selection', () => {
       if (this.card.key && !store.selection.includes(this.card.key)) this.card.hide()
       this.invalidate('scene')
+      this.syncActive()
     })
     store.on('filter', () => this.onFilter())
     store.on('library-event', () => this.onLibraryEvent())
@@ -190,6 +208,7 @@ class ShelfView {
       resetPalette()
       clearToneCache()
       this.invalidate('scene')
+      this.card.refresh()
     })
 
     new ResizeObserver(() => this.invalidate('layout')).observe(this.scroller)
@@ -202,14 +221,14 @@ class ShelfView {
         () => {
           this.invalidate('layout')
           watchRatio()
-    // Not every way the ratio changes fires that event (DevTools device emulation doesn't), so also check
-    // once a second while the shelves are shown: one comparison, nothing else.
-    setInterval(() => this.visible && devicePixelRatio !== this.dpr && this.invalidate('layout'), 1000)
         },
         { once: true }
       )
     }
     watchRatio()
+    // Not every way the ratio changes fires that event (DevTools device emulation doesn't), so also check
+    // once a second while the shelves are shown: one comparison, nothing else.
+    setInterval(() => this.visible && devicePixelRatio !== this.dpr && this.invalidate('layout'), 1000)
     this.scroller.addEventListener('scroll', () => {
       this.hideTip()
       this.viewDirty = true
@@ -223,6 +242,7 @@ class ShelfView {
     this.cv.addEventListener('pointerleave', () => {
       if (this.drag) return
       this.hideTip()
+      this.under = null
       this.setHover(null, null)
     })
     this.cv.addEventListener('dblclick', (e) => {
@@ -285,6 +305,20 @@ class ShelfView {
     c.replaceChildren()
     const L = this.L
     if (!L || L.kind === 'hall') {
+      // In a project library's hall, the way back to the main library.
+      const snap = this.host.store.snap
+      const main = this.host.store.main
+      if (L && snap && snap.library.kind !== 'main' && main && main !== snap) {
+        c.hidden = false
+        const home = make('button', 'shelf-crumb-home', c)
+        home.textContent = main.library.name
+        home.title = `Back to ${main.library.name}`
+        home.onclick = () => void this.openLibrary(main.library)
+        make('span', 'shelf-crumb-sep', c).textContent = '›'
+        make('span', 'shelf-crumb-here', c).textContent = snap.library.name
+        make('span', 'shelf-crumb-count', c).textContent = 'project library'
+        return
+      }
       c.hidden = true
       return
     }
@@ -304,14 +338,17 @@ class ShelfView {
   private go(w: Where): void {
     if (whereKey(w) === whereKey(this.where)) return
     this.scrollMemory.set(whereKey(this.where), this.scroller.scrollLeft)
-    this.where = w
+    const from = this.where
     sessionStorage.setItem(WHERE_KEY, JSON.stringify(w))
     this.card.hide()
     this.hideTip()
     this.cancelDrag()
     this.hover = null
     this.hoverBook = null
-    this.focusStack = -1
+    this.under = null
+    // Coming back to the hall, the keyboard picks up at the stack (or the cart) you came out of.
+    this.where = w
+    this.hallFocus = w.scene === 'hall' ? (from.scene === 'triage' ? 0 : from.scene === 'room' ? this.stackIndex(from.id) : -1) : -1
     this.sceneChanged = true
     this.invalidate('layout')
     if (!reducedMotion()) {
@@ -321,12 +358,32 @@ class ShelfView {
     }
   }
 
+  /** Hall stop of a collection's stack (1 + its index), or -1. */
+  private stackIndex(id: string): number {
+    const groups = stackGroups(this.host.store.snap, this.override)
+    const i = groups.flatMap((g) => g.stacks).findIndex((st) => st.id === id)
+    return i < 0 ? -1 : i + 1
+  }
+
   private enter(s: StackBox): void {
     if (!s.spec.id) {
-      this.host.status(`“${s.spec.name}” is a library of its own: open it with the library button to see its books.`)
+      // A project library with no collection here: open that library (as Libraries in the sidebar does).
+      if (s.spec.project) void this.openLibrary(s.spec.project)
       return
     }
     this.go({ scene: 'room', id: s.spec.id })
+  }
+
+  private async openLibrary(info: LibraryInfo): Promise<void> {
+    const store = this.host.store
+    if (store.snap?.library.root === info.root) return this.host.status(`You're in ${info.name} already.`)
+    try {
+      store.setSnapshot(await this.host.api.openLibrary(info.root))
+      store.setSource({ kind: 'all' })
+      this.host.status(`Opened ${info.name}.`)
+    } catch (err) {
+      this.host.status(`Couldn't open ${info.name}: ${(err as Error).message}`, { error: true })
+    }
   }
 
   // ---------- Frames ----------
@@ -387,7 +444,7 @@ class ShelfView {
     const snap = this.host.store.snap
     // A project library knows no projects of its own: show the main library's signs.
     const main = this.host.store.main
-    const shown = snap && !snap.projects.length && main && main !== snap ? { ...snap, projects: main.projects } : snap
+    let shown = snap && !snap.projects.length && main && main !== snap ? { ...snap, projects: main.projects } : snap
     let L: Scene | null = null
     const w = this.where
     if (w.scene === 'room') {
@@ -409,8 +466,7 @@ class ShelfView {
     this.geo = null
     this.sceneDirty = true
     this.viewDirty = true
-    this.empty.hidden = !snap || snap.items.length > 0 || L.kind !== 'hall'
-    this.cv.setAttribute('aria-label', this.describe())
+    this.syncList()
     this.syncCrumbs()
     if (this.sceneChanged && snap) {
       this.sceneChanged = false
@@ -423,9 +479,82 @@ class ShelfView {
 
   private describe(): string {
     const L = this.L!
-    if (L.kind === 'hall') return `The library hall: ${plural(L.stacks.length, 'stack')} and the New arrivals cart with ${L.cart.count} waiting. The Table view lists every book.`
-    if (L.kind === 'room') return `${L.spec.name}: ${plural(L.spec.items.length, 'book')} on ${plural(L.cases.length, 'bookcase')}. Arrow keys move between books, Enter opens one, Esc goes back.`
-    return `New arrivals: ${plural(L.books.length, 'book')} on the table and ${plural(L.crates.length, 'crate')}. Drag a book onto a crate to file it.`
+    if (L.kind === 'hall') {
+      const empty = L.board ? ' No books in this library yet: drop PDFs anywhere and they wait on the cart.' : ''
+      return `${plural(L.stacks.length, 'stack')} and the New arrivals cart with ${L.cart.count} waiting.${empty} Arrow keys move between the cart and the stacks, Enter goes in. The Table view (⌘1) lists every book.`
+    }
+    if (L.kind === 'room') {
+      const move = L.spec.id && L.spec.id !== UNSHELVED ? ' Option with the left or right arrow moves the book along the shelf.' : ''
+      return `${plural(L.spec.items.length, 'book')} on ${plural(L.cases.length, 'bookcase')}. Arrow keys move between books, Enter shows a book's card.${move} Escape goes back to the hall.`
+    }
+    return `${plural(L.books.length, 'book')} on the table and ${plural(L.crates.length, 'crate')}. Arrow keys move between books, Enter shows a book's card, F files the book in a collection, Escape goes back to the hall.`
+  }
+
+  /** A short spoken name for a book: "Jiang 2018, Electron ptychography of 2D materials". */
+  private bookLabel(it: Item): string {
+    const bits = [`${spineName(it)} ${spineYear(it)}, ${it.title}`]
+    if (it.proposedBy) bits.push(`proposed by ${it.proposedBy}`)
+    if (it.unverified) bits.push('details guessed')
+    if (it.retracted) bits.push('retracted')
+    if (it.starred) bits.push('starred')
+    if (it.read !== 'unread') bits.push(it.read)
+    if (!it.pdf) bits.push('no PDF')
+    return bits.join(', ')
+  }
+
+  /** The listbox's name and options: what the canvas shows, for screen readers. */
+  private syncList(): void {
+    const L = this.L
+    if (!L) return
+    const sc = this.scroller
+    sc.setAttribute('aria-label', L.kind === 'hall' ? 'Library hall' : L.kind === 'room' ? `${L.spec.name} room` : 'New arrivals')
+    this.about.textContent = this.describe()
+    const opts: [string, string][] = []
+    const store = this.host.store
+    const searching = !!store.query.trim()
+    if (L.kind === 'hall') {
+      const hits = searching ? (store.snap?.items ?? []).filter((i) => onCart(i) && this.matches(i)).length : 0
+      opts.push(['shelf-o-cart', `New arrivals cart, ${L.cart.count} waiting${searching ? `, ${hits} match the search` : ''}`])
+      for (const st of L.stacks) {
+        const sp = st.spec
+        const kind = sp.project ? (sp.id ? `, project, ${signText(sp.project)}` : ', a project library of its own') : ''
+        const n = searching ? sp.items.filter((i) => this.matches(i)).length : 0
+        opts.push([`shelf-o-s${st.index}`, `${sp.name}, ${plural(sp.count, 'paper')}${kind}${searching ? `, ${n} match the search` : ''}`])
+      }
+    } else for (const b of L.books as BookBox[]) opts.push([`shelf-o-${b.item.key}`, this.bookLabel(b.item)])
+    this.list.replaceChildren(
+      ...opts.map(([id, text]) => {
+        const o = document.createElement('div')
+        o.id = id
+        o.setAttribute('role', 'option')
+        o.setAttribute('aria-selected', 'false')
+        o.textContent = text
+        return o
+      })
+    )
+    this.syncActive()
+  }
+
+  /** Point aria-activedescendant at the focused stop (hall) or the current book. */
+  private syncActive(): void {
+    const L = this.L
+    let id: string | null = null
+    if (L?.kind === 'hall') id = this.hallFocus === 0 ? 'shelf-o-cart' : this.hallFocus > 0 ? `shelf-o-s${this.hallFocus - 1}` : null
+    else if (L) {
+      const cur = this.host.store.current
+      if (cur && (L.books as BookBox[]).some((b) => b.item.key === cur.key)) id = `shelf-o-${cur.key}`
+    }
+    for (const o of this.list.querySelectorAll('[aria-selected="true"]')) o.setAttribute('aria-selected', 'false')
+    const el = id ? this.list.querySelector(`[id="${CSS.escape(id)}"]`) : null
+    if (el) {
+      el.setAttribute('aria-selected', 'true')
+      this.scroller.setAttribute('aria-activedescendant', id!)
+    } else this.scroller.removeAttribute('aria-activedescendant')
+  }
+
+  private say(text: string): void {
+    this.live.textContent = ''
+    requestAnimationFrame(() => (this.live.textContent = text))
   }
 
   private drawState(): DrawState {
@@ -550,8 +679,11 @@ class ShelfView {
     // A keyboard focus ring: two pixels of accent with a pale edge, around the focused stack end or book.
     if (this.focusVisible && !d) {
       let f: Box | null = null
-      if (L.kind === 'hall' && L.stacks[this.focusStack]) {
-        const st = L.stacks[this.focusStack]
+      if (L.kind === 'hall' && this.hallFocus === 0) {
+        const k = L.cart
+        f = { x: k.x - 2, y: k.y - 2, w: k.w + 4, h: k.ground - k.y + 2 }
+      } else if (L.kind === 'hall' && L.stacks[this.hallFocus - 1]) {
+        const st = L.stacks[this.hallFocus - 1]
         f = { x: st.x - 3, y: st.y - 2, w: st.w + 6, h: st.h + 2 }
       } else if (L.kind !== 'hall') {
         const cur = this.host.store.current
@@ -660,6 +792,7 @@ class ShelfView {
     const empty = !!q && items.length > 0 && !items.some((i) => this.matches(i))
     if (empty && !this.wasEmptySearch) this.cue('search-empty')
     this.wasEmptySearch = empty
+    if (this.L?.kind === 'hall') this.syncList()
   }
 
   // ---------- Hit testing ----------
@@ -671,11 +804,11 @@ class ShelfView {
     return [x, y]
   }
 
-  private hitAt(e: { clientX: number; clientY: number }): Hit {
+  private hitAt(e: { clientX: number; clientY: number }, past = false): Hit {
     const L = this.L
     if (!L) return null
     const [x, y] = this.artAt(e)
-    if (this.raccoonOn && this.raccoon.hit(x, y)) return { kind: 'raccoon' }
+    if (!past && this.raccoonOn && this.raccoon.hit(x, y)) return { kind: 'raccoon' }
     if (L.kind === 'hall') {
       for (const sg of L.signs) if (sg.target === 'cart' && contains(sg.box, x, y)) return { kind: 'cart' }
       for (let i = L.cart.books.length - 1; i >= 0; i--) if (contains(L.cart.books[i], x, y)) return { kind: 'cartBook', book: L.cart.books[i] }
@@ -771,6 +904,8 @@ class ShelfView {
       return
     }
     const h = this.hitAt(e)
+    // What's under the pointer past the raccoon: it steps aside from that.
+    this.under = h?.kind === 'raccoon' ? this.hitAt(e, true) : h
     const book = h?.kind === 'book' || h?.kind === 'flat' || h?.kind === 'cartBook' ? h.book : null
     this.setHover(this.hoverId(h), book)
     this.cv.style.cursor = h && h.kind !== 'plaque' ? 'pointer' : ''
@@ -856,21 +991,64 @@ class ShelfView {
     }
   }
 
-  /** File a book into a collection (off the cart, if it was there). */
+  /** File a book into a collection (off the cart, if it was there; keeping it, if an agent proposed it). */
   private async file(item: Item, id: string): Promise<void> {
     const api = this.host.api
     const name = this.host.store.snap?.collections.find((c) => c.id === id)?.name ?? 'the collection'
+    const was = { collections: item.collections, inbox: item.inbox ?? null, proposedBy: item.proposedBy ?? null }
     try {
       if (item.proposedBy) await api.acceptProposal([item.key])
       const patch: Partial<Item> = {}
       if (!item.collections.includes(id)) patch.collections = [...item.collections, id]
       if (item.inbox) patch.inbox = false
       if (Object.keys(patch).length) await api.updateItem(item.key, patch)
-      this.host.status(`Filed “${item.title}” in ${name}.`)
+      const undo = async (): Promise<void> => {
+        await api.updateItem(item.key, was as Partial<Item>)
+        this.host.status(item.proposedBy ? `Put “${item.title}” back as ${item.proposedBy}'s proposal.` : `Put “${item.title}” back.`)
+      }
+      this.host.status(item.proposedBy ? `Kept ${item.proposedBy}'s proposal and filed it in ${name}.` : `Filed “${item.title}” in ${name}.`, { undo })
       this.cue('shelved')
     } catch (err) {
-      this.host.status(`Couldn't file it: ${(err as Error).message}`)
+      this.host.status(`Couldn't file “${item.title}”: ${(err as Error).message}`, { error: true })
     }
+  }
+
+  /** Keep an agent's proposal without filing it: it waits on the cart until it's filed. */
+  private async keep(item: Item): Promise<void> {
+    const api = this.host.api
+    const who = item.proposedBy!
+    try {
+      await api.acceptProposal([item.key])
+      // Accepting takes it out of New arrivals; unfiled, it stays on the cart until you file it.
+      if (!item.collections.length) await api.updateItem(item.key, { inbox: true })
+      this.host.status(`Kept ${who}'s proposal “${item.title}”. It waits on the New arrivals cart until you file it.`, {
+        undo: async () => {
+          await api.updateItem(item.key, { proposedBy: who, inbox: item.inbox ?? null } as Partial<Item>)
+          this.host.status(`Put “${item.title}” back as ${who}'s proposal.`)
+        }
+      })
+    } catch (err) {
+      this.host.status(`Couldn't keep “${item.title}”: ${(err as Error).message}`, { error: true })
+    }
+  }
+
+  /** Discard an agent's proposal (thrown out only once its Undo has passed; see AppHost.discardProposals). */
+  private discard(item: Item): void {
+    this.card.hide()
+    this.host.discardProposals([item])
+  }
+
+  /** A menu of the collections, by row as in the hall, to file a waiting book into. */
+  private fileMenu(item: Item, x: number, y: number, back: HTMLElement | null): void {
+    const items: MenuItem[] = []
+    for (const g of stackGroups(this.host.store.snap, this.override)) {
+      const specs = g.stacks.filter((st) => st.id && st.id !== UNSHELVED)
+      if (!specs.length) continue
+      items.push({ heading: g.row })
+      for (const st of specs) items.push({ label: st.name, disabled: item.collections.includes(st.id!), run: () => void this.file(item, st.id!) })
+    }
+    if (!items.length) return this.host.status('There are no collections to file it in yet. Make one in the Table view (⌘1).')
+    showMenu(x, y, items, back)
   }
 
   private async removeFrom(item: Item, id: string): Promise<void> {
@@ -878,18 +1056,28 @@ class ShelfView {
     this.card.hide()
     try {
       await this.host.api.updateItem(item.key, { collections: item.collections.filter((c) => c !== id) })
-      this.host.status(`Took “${item.title}” out of ${name}.`)
+      this.host.status(`Took “${item.title}” out of ${name}.`, { undo: () => void this.host.api.updateItem(item.key, { collections: item.collections }) })
     } catch (err) {
-      this.host.status(`Couldn't remove it: ${(err as Error).message}`)
+      this.host.status(`Couldn't remove it: ${(err as Error).message}`, { error: true })
     }
   }
 
   // ---------- The card ----------
-  private openCard(b: BookBox): void {
+  private openCard(b: BookBox, focus = false): void {
     const L = this.L
     const id = L?.kind === 'room' ? L.spec.id : null
     const it = this.host.store.item(b.item.key) ?? b.item
-    this.card.show(it, id && id !== UNSHELVED ? { remove: () => void this.removeFrom(it, id) } : {})
+    const actions: CardActions = {}
+    if (id && id !== UNSHELVED) actions.remove = () => void this.removeFrom(it, id)
+    if (onCart(it)) actions.file = (btn) => {
+      const r = btn.getBoundingClientRect()
+      this.fileMenu(this.host.store.item(it.key) ?? it, r.left, r.bottom + 4, btn)
+    }
+    if (it.proposedBy) {
+      actions.keep = () => void this.keep(this.host.store.item(it.key) ?? it)
+      actions.discard = () => this.discard(this.host.store.item(it.key) ?? it)
+    }
+    this.card.show(it, actions, focus)
     this.hideTip()
     this.placeCard()
   }
@@ -1031,7 +1219,7 @@ class ShelfView {
     } else if (h.kind === 'stack') {
       const s = h.stack.spec
       line(s.name, 'shelf-tip-title')
-      line(`${plural(s.count, 'paper')}. ${s.id ? 'Click to go in; drop a PDF here to add it.' : 'A library of its own.'}`, 'shelf-tip-muted')
+      line(`${plural(s.count, 'paper')}. ${s.id ? 'Click to go in; drop a PDF here to add it.' : 'A project library of its own: click to open it.'}`, 'shelf-tip-muted')
       if (s.project) {
         line(signText(s.project))
         line(s.project.root, 'shelf-tip-path')
@@ -1079,59 +1267,149 @@ class ShelfView {
   }
 
   // ---------- Keyboard ----------
+  /** Tabbing in: show where the keyboard is, picking a first stop if there's none. */
+  private onFocus(): void {
+    if (this.pointerFocus) return
+    const L = this.L
+    if (!L) return
+    this.focusVisible = true
+    if (L.kind === 'hall') {
+      if (this.hallFocus < 0) this.hallFocus = 0
+      this.focusHall(this.hallFocus)
+    } else {
+      const cur = this.host.store.current
+      const list = L.books as BookBox[]
+      const b = (cur && list.find((k) => k.item.key === cur.key)) || list[0]
+      if (b) this.selectBook(b)
+    }
+    this.syncActive()
+    this.queueFrame()
+  }
+
+  private focusHall(i: number): void {
+    const L = this.L
+    if (L?.kind !== 'hall') return
+    this.hallFocus = Math.max(0, Math.min(L.stacks.length, i))
+    if (this.hallFocus === 0) {
+      this.setHover('cart', null)
+      this.scrollIntoView(L.cart.x - 20, L.cart.x + L.cart.w + 20)
+    } else {
+      const st = L.stacks[this.hallFocus - 1]
+      this.setHover(`s${st.index}`, null)
+      this.scrollIntoView(st.x - 50, st.x + st.w + 50)
+    }
+    this.syncActive()
+  }
+
+  private selectBook(b: BookBox): void {
+    this.host.store.select([b.item.key])
+    this.scrollIntoView(b.x - 30, b.x + b.w + 30)
+    if (this.card.open && this.card.key !== b.item.key) this.openCard(b)
+    this.syncActive()
+  }
+
+  /** Is this key for the shelf? Only with the focus on the shelf itself, or on nothing at all. */
+  private ours(e: KeyboardEvent): boolean {
+    const t = e.target
+    if (t === document.body || t === document.documentElement || t === null) return true
+    return t instanceof Node && this.root.contains(t) && !this.card.el.contains(t)
+  }
+
   private onKey(e: KeyboardEvent): void {
-    if (!this.visible || !this.L || e.metaKey || e.ctrlKey || e.altKey) return
+    if (!this.visible || !this.L || e.metaKey || e.ctrlKey) return
     if (typing(e.target)) return
     const L = this.L
     const store = this.host.store
-    if (e.key === 'Escape') {
+    if (e.key === 'Escape' && !e.altKey) {
+      if (e.target instanceof HTMLElement && e.target.closest('[role="menu"], [role="dialog"]:not(.shelf-card)')) return
       if (this.drag) return e.preventDefault(), this.cancelDrag()
       if (this.card.open) return e.preventDefault(), this.card.hide()
-      if (L.kind !== 'hall') return e.preventDefault(), this.go({ scene: 'hall' })
+      if (L.kind !== 'hall') {
+        e.preventDefault()
+        const refocus = this.ours(e)
+        this.go({ scene: 'hall' })
+        if (refocus) this.focusVisible = true
+        return
+      }
       return
     }
-    if (e.target instanceof HTMLElement && e.target.closest('.shelf-card, [role="menu"], [role="dialog"]')) return
+    if (!this.ours(e)) return
+    const arrows = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End']
+    const cur = store.current
+    const here = cur && L.kind !== 'hall' ? (L.books as BookBox[]).find((b) => b.item.key === cur.key) : undefined
+
+    // Option-Left / Option-Right: move the selected book along its shelf, and save the order.
+    if (e.altKey) {
+      if (L.kind !== 'room' || !here || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return
+      e.preventDefault()
+      const id = L.spec.id
+      if (!id || id === UNSHELVED) return this.say('Unshelved books have no order to change.')
+      const keys = L.spec.items.map((i) => i.key)
+      const i = keys.indexOf(here.item.key)
+      const j = e.key === 'ArrowLeft' ? i - 1 : i + 1
+      if (j < 0 || j >= keys.length) return this.say(j < 0 ? 'Already first.' : 'Already last.')
+      void this.saveOrder(id, moveKeys(keys, [here.item.key], e.key === 'ArrowLeft' ? i - 1 : i + 2))
+      this.focusVisible = true
+      this.say(`Moved to place ${j + 1} of ${keys.length}.`)
+      // After the new layout, keep the book in view.
+      requestAnimationFrame(() => {
+        const L2 = this.L
+        const b = L2?.kind === 'room' ? L2.books.find((k) => k.item.key === here.item.key) : null
+        if (b) this.scrollIntoView(b.x - 30, b.x + b.w + 30)
+      })
+      return
+    }
+
     if (e.key === 'Enter') {
-      if (L.kind === 'hall' && this.focusStack >= 0 && L.stacks[this.focusStack]) return e.preventDefault(), this.enter(L.stacks[this.focusStack])
-      const cur = store.current
-      if (cur?.pdf) e.preventDefault(), this.host.openReader(cur.key)
+      if (L.kind === 'hall') {
+        if (this.hallFocus === 0) return e.preventDefault(), this.go({ scene: 'triage' })
+        const st = L.stacks[this.hallFocus - 1]
+        if (st) return e.preventDefault(), this.enter(st)
+        return
+      }
+      // A book: its card, with Open focused (Enter again opens it).
+      if (!here) return
+      e.preventDefault()
+      if (this.card.open && this.card.key === here.item.key) this.card.focusFirst()
+      else this.openCard(here, true)
       return
     }
-    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return
+    if ((e.key === 'f' || e.key === 'F') && here && onCart(here.item) && L.kind !== 'room') {
+      e.preventDefault()
+      const r = this.cv.getBoundingClientRect()
+      const k = this.dev / this.dpr
+      this.fileMenu(here.item, r.left + (here.x + here.w) * k - this.scroller.scrollLeft + 6, r.top + here.y * k + this.oy / this.dpr, this.scroller)
+      return
+    }
+    if (!arrows.includes(e.key)) return
     e.preventDefault()
     this.focusVisible = true
     this.queueFrame()
     const back = e.key === 'ArrowLeft' || e.key === 'ArrowUp'
     if (L.kind === 'hall') {
-      const n = L.stacks.length
-      if (!n) return
-      this.focusStack = this.focusStack < 0 ? 0 : Math.max(0, Math.min(n - 1, this.focusStack + (back ? -1 : 1)))
-      const s = L.stacks[this.focusStack]
-      this.setHover(`s${s.index}`, null)
-      this.scrollIntoView(s.x - 50, s.x + s.w + 50)
-      return
+      const n = L.stacks.length + 1 // the cart, then the stacks
+      const next = e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : this.hallFocus < 0 ? 0 : this.hallFocus + (back ? -1 : 1)
+      return this.focusHall(next)
     }
     const list: BookBox[] = L.books
     if (!list.length) return
-    const cur = store.current
-    let i = cur ? list.findIndex((b) => b.item.key === cur.key) : -1
-    if (L.kind === 'room' && i >= 0 && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
-      const here = L.books[i]
-      const cx = here.x + here.w / 2
+    let i = here ? list.indexOf(here) : -1
+    if (e.key === 'Home') i = 0
+    else if (e.key === 'End') i = list.length - 1
+    else if (L.kind === 'room' && i >= 0 && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      const at = L.books[i]
+      const cx = at.x + at.w / 2
       let best = Infinity
       let next = i
       for (const b of L.books) {
-        const dy = e.key === 'ArrowUp' ? here.plank.y - b.plank.y : b.plank.y - here.plank.y
+        const dy = e.key === 'ArrowUp' ? at.plank.y - b.plank.y : b.plank.y - at.plank.y
         if (dy <= 0) continue
         const score = dy + 3 * Math.abs(b.x + b.w / 2 - cx)
         if (score < best) (best = score), (next = b.index)
       }
       i = next
     } else i = i < 0 ? 0 : Math.max(0, Math.min(list.length - 1, i + (back ? -1 : 1)))
-    const b = list[i]
-    store.select([b.item.key])
-    this.scrollIntoView(b.x - 30, b.x + b.w + 30)
-    if (this.card.open) this.openCard(b)
+    this.selectBook(list[i])
   }
 
   private scrollIntoView(x0: number, x1: number): void {
@@ -1142,16 +1420,63 @@ class ShelfView {
   }
 
   // ---------- The raccoon ----------
-  private raccoonHost(): RaccoonHost {
+  private raccoonHost(): RaccoonHost & { avoidAll(): Box[] } {
     return {
       geometry: () => this.geometry(),
       palette: () => palette(),
       requestRedraw: () => this.queueFrame(),
-      avoid: () => {
-        const b = this.hoverBook
-        return b ? { x: b.x, y: b.y - LIFT, w: b.w, h: b.h + LIFT } : null
+      avoid: () => this.keepClear()[0] ?? null,
+      avoidAll: () => this.keepClear()
+    }
+  }
+
+  /** What the raccoon must not stand over just now (art px): what's under the pointer (past the raccoon), what
+   *  the keyboard is on, the book card and the book it belongs to. */
+  private keepClear(): Box[] {
+    const L = this.L
+    if (!L) return []
+    const out: Box[] = []
+    const lifted = (b: BookBox): Box => {
+      const lift = L.kind === 'room' && this.host.store.selection.includes(b.item.key) ? LIFT : 0
+      return { x: b.x, y: b.y - lift, w: b.w, h: b.h + lift }
+    }
+    const cartBox = (): Box | null => (L.kind === 'hall' ? { x: L.cart.x - 2, y: L.cart.y - 4, w: L.cart.w + 4, h: L.cart.ground - L.cart.y + 4 } : null)
+    const u = this.under
+    if (u?.kind === 'book' || u?.kind === 'flat') out.push(lifted(u.book))
+    else if (u?.kind === 'cart' || u?.kind === 'cartBook') {
+      const c = cartBox()
+      if (c) out.push(c)
+    } else if (u?.kind === 'stack') out.push({ x: u.stack.x - 3, y: u.stack.y, w: u.stack.w + 6, h: u.stack.h })
+    else if (u?.kind === 'crate') out.push(u.crate)
+    else if (u?.kind === 'door' && L.kind !== 'hall') out.push(L.door)
+    if (this.focusVisible) {
+      if (L.kind === 'hall' && this.hallFocus === 0) {
+        const c = cartBox()
+        if (c) out.push(c)
+      } else if (L.kind === 'hall' && L.stacks[this.hallFocus - 1]) {
+        const st = L.stacks[this.hallFocus - 1]
+        out.push({ x: st.x - 3, y: st.y, w: st.w + 6, h: st.h })
       }
     }
+    const cur = this.host.store.current
+    if (cur && L.kind !== 'hall' && (this.focusVisible || this.card.key === cur.key)) {
+      const b = (L.books as BookBox[]).find((k) => k.item.key === cur.key)
+      if (b) out.push(lifted(b))
+    }
+    if (this.card.key) {
+      const f = this.bookBox(this.card.key)
+      if (f) out.push({ x: f.box.x, y: f.box.y - f.lift, w: f.box.w, h: f.box.h + f.lift })
+      const r = this.card.box()
+      if (r) {
+        const k = this.dev / this.dpr
+        const sx = this.scroller.scrollLeft
+        const oy = this.oy / this.dpr
+        const x = Math.floor((r.x + sx) / k)
+        const y = Math.floor((r.y - oy) / k)
+        out.push({ x, y, w: Math.ceil(r.width / k) + 1, h: Math.ceil(r.height / k) + 1 })
+      }
+    }
+    return out
   }
 
   private geometry(): StageGeometry {

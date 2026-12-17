@@ -401,9 +401,11 @@ export function drawRoom(bm: Bitmap, r: Room, C: ShelfPalette, s: DrawState): Te
   const lx = r.lamp.x + r.lamp.w / 2
   pool(bm, lx, r.lamp.y + 10, 130, 110, warm, s.night ? 0.22 : 0.12, 5)
   pool(bm, lx, r.floorLine + 14, 80, 16, warm, s.night ? 0.22 : 0.12, 4, { y0: r.floorLine, y1: r.H })
+  // Daylight through the windows; at night, or at dusk in a dark theme, only a faint blue glow.
+  const dim = s.night || !!C.dark
   for (const w of r.windows) {
-    if (!s.night) pool(bm, w.x + w.w / 2, r.floorLine + 16, w.w, 14, [255, 252, 236], 0.14, 3, { y0: r.floorLine, y1: r.H })
-    pool(bm, w.x + w.w / 2, w.y + w.h / 2, w.w * 1.4, w.h, s.night ? [120, 140, 220] : [255, 250, 232], s.night ? 0.08 : 0.1, 3)
+    if (!dim) pool(bm, w.x + w.w / 2, r.floorLine + 16, w.w, 14, [255, 252, 236], 0.14, 3, { y0: r.floorLine, y1: r.H })
+    pool(bm, w.x + w.w / 2, w.y + w.h / 2, w.w * 1.4, w.h, dim ? [120, 140, 220] : [255, 250, 232], dim ? 0.08 : 0.1, 3)
   }
   return texts
 }

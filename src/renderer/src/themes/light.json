@@ -3,7 +3,7 @@
   "dark": false,
   "colors": {
     "bg": "#ffffff", "panel": "#f4f4f2", "panelAlt": "#e8e8e4", "border": "#dcdcd6",
-    "text": "#24292f", "muted": "#6e7781", "accent": "#2f6feb", "accentText": "#ffffff",
+    "text": "#24292f", "muted": "#59616a", "accent": "#2f6feb", "accentText": "#ffffff",
     "selection": "#cfe0ff", "cursor": "#24292f", "activeLine": "#f6f8fa",
     "error": "#cf222e", "warning": "#9a6700", "pdfBg": "#e4e4e0"
   },

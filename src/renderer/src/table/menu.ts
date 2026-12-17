@@ -1,7 +1,8 @@
 // A small context menu: panel background, hairline, menu shadow. Arrow keys, Enter, Escape.
 import { h } from './dom'
 
-export type MenuItem = { label: string; run: () => void; danger?: boolean; disabled?: boolean } | 'sep' | { heading: string }
+/** `shortcut` is shown at the right as a reminder (e.g. '⌘C'); the key itself is handled by whoever owns it. */
+export type MenuItem = { label: string; run: () => void; danger?: boolean; disabled?: boolean; shortcut?: string } | 'sep' | { heading: string }
 
 let open: { el: HTMLElement; close: () => void } | null = null
 
@@ -18,6 +19,7 @@ export function showMenu(x: number, y: number, items: MenuItem[], returnFocus?: 
     else if ('heading' in it) el.append(h('div.stk-menu-head', null, it.heading))
     else {
       const b = h('button.stk-menu-item', { role: 'menuitem', type: 'button', disabled: it.disabled }, it.label)
+      if (it.shortcut) b.append(h('span.stk-menu-key', null, it.shortcut))
       if (it.danger) b.classList.add('danger')
       b.onclick = () => {
         close()

@@ -15,6 +15,7 @@ const P: Record<string, string> = {
   box: '<rect x="2.5" y="3.5" width="11" height="9" rx="1" stroke-dasharray="2 1.6"/>',
   search: '<circle cx="7" cy="7" r="4"/><line x1="10" y1="10" x2="13.5" y2="13.5"/>',
   chevronDown: '<polyline points="4.5 6.5 8 10 11.5 6.5"/>',
+  chevronLeft: '<polyline points="10 3.5 5.5 8 10 12.5"/>',
   chevronUp: '<polyline points="4.5 9.5 8 6 11.5 9.5"/>',
   quote: '<path d="M4 9.5c0-2.5 1-4 3-4.5M4 9.5h2.5V12H4zM9 9.5c0-2.5 1-4 3-4.5M9 9.5h2.5V12H9z"/>',
   trash: '<path d="M3.5 4.5h9M6.5 4.5V3h3v1.5M5 4.5l.6 8.5h4.8l.6-8.5"/>',

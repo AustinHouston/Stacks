@@ -48,7 +48,19 @@ export class Store {
     for (const cb of this.listeners.get(ev) ?? []) cb()
   }
 
-  setSnapshot(snap: LibrarySnapshot): void {
+  /** Items hidden from every view while an Undo can still bring them back (see AppHost.discardProposals). */
+  private withheld = new Set<string>()
+  private raw: LibrarySnapshot | null = null
+
+  /** Hide items from every view, or show them again, without touching the library. */
+  withhold(keys: string[], on: boolean): void {
+    for (const k of keys) on ? this.withheld.add(k) : this.withheld.delete(k)
+    if (this.raw) this.setSnapshot(this.raw)
+  }
+
+  setSnapshot(raw: LibrarySnapshot): void {
+    this.raw = raw
+    const snap = this.withheld.size ? { ...raw, items: raw.items.filter((i) => !this.withheld.has(i.key)) } : raw
     this.snap = snap
     if (snap.library.kind === 'main') this.main = snap
     const keys = new Set(snap.items.map((i) => i.key))
@@ -92,7 +104,7 @@ export class Store {
     const s = this.source
     switch (s.kind) {
       case 'all':
-        return items.filter((i) => !i.proposedBy)
+        return this.libraryItems()
       case 'inbox':
         return items.filter((i) => i.inbox)
       case 'unread':
@@ -109,6 +121,31 @@ export class Store {
         if (s.id === 'starred') return items.filter((i) => i.starred)
         return items.filter((i) => i.proposedBy)
     }
+  }
+
+  /** The source's name as the sidebar shows it ("All papers", a collection's name, "New arrivals"…). */
+  sourceName(s: Source = this.source): string {
+    switch (s.kind) {
+      case 'all':
+        return 'All papers'
+      case 'inbox':
+        return 'New arrivals'
+      case 'unread':
+        return 'Unread'
+      case 'recent':
+        return 'Recently read'
+      case 'collection':
+        return this.snap?.collections.find((c) => c.id === s.id)?.name ?? 'this collection'
+      case 'tag':
+        return `tag “${s.tag}”`
+      case 'smart':
+        return s.id === 'no-pdf' ? 'No PDF' : s.id === 'retracted' ? 'Retracted' : s.id === 'starred' ? 'Starred' : 'Added by an agent'
+    }
+  }
+
+  /** Papers in the whole library (agents' proposals waiting in New arrivals don't count, as in All papers). */
+  libraryItems(): Item[] {
+    return (this.snap?.items ?? []).filter((i) => !i.proposedBy)
   }
 
   /** Does an item match the search box? Words must all appear in title, authors, journal, year, tags or key. */

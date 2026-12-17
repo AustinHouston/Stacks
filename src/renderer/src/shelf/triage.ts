@@ -10,7 +10,7 @@ import * as P from './props'
 import { Box, DrawState, outline } from './scene'
 import { chains } from './furniture'
 import { upperWall } from './room'
-import { TextItem } from './text'
+import { artWidth, TextItem } from './text'
 
 export interface CrateBox extends Box {
   spec: StackSpec
@@ -37,11 +37,14 @@ export interface Triage {
   sconces: Box[]
   rug: Box
   crates: CrateBox[]
+  /** A small brass label over each row's crates, in the hall's order. */
+  rowLabels: { box: Box; text: string }[]
   unverified: number
 }
 
 const PER_PILE = 6
 const PILE_W = 70
+const ROW_GAP = 16 // between one row's crates and the next
 
 export function layoutTriage(snap: LibrarySnapshot | null, viewW: number, H: number): Triage {
   const floorLine = H - 44
@@ -64,23 +67,37 @@ export function layoutTriage(snap: LibrarySnapshot | null, viewW: number, H: num
   const signW = Math.max(P.SIZE.hangingSign.w, 120)
   const sign: Box = { x: table.x + Math.floor((table.w - signW) / 2), y: Math.max(26, note.y - 56), w: signW, h: P.SIZE.hangingSign.h }
 
-  // Crates, two high once there are more than a few.
-  const specs = stackGroups(snap).flatMap((g) => g.stacks).filter((s) => s.id && s.id !== UNSHELVED)
+  // Crates, grouped by row in the hall's order, each row under a small label; a row of more than four
+  // crates stacks them two high (the first half along the floor, the rest on top).
+  const groups = stackGroups(snap)
+    .map((g) => ({ row: g.row, specs: g.stacks.filter((s) => s.id && s.id !== UNSHELVED) }))
+    .filter((g) => g.specs.length)
   const cw = Math.max(P.SIZE.crate.w, 58)
   const ch = P.SIZE.crate.h
   const lamp: Box = { x: table.x + table.w + 14, y: floorLine - P.SIZE.lamp.h + 4, ...P.SIZE.lamp }
   const x0 = lamp.x + lamp.w + 18
-  const twoHigh = specs.length > 4
-  const perRow = twoHigh ? Math.ceil(specs.length / 2) : specs.length
-  // Two high: the first half along the floor, the rest stacked on top of them.
-  const crates: CrateBox[] = specs.map((spec, i) => {
-    const upper = twoHigh && i >= perRow
-    const col = upper ? i - perRow : i
-    return { spec, x: x0 + col * (cw + 4) + (upper ? 2 : 0), y: floorLine + 4 - ch - (upper ? ch + 1 : 0), w: cw, h: ch, top: !twoHigh || upper || col >= specs.length - perRow }
-  })
+  const twoHigh = groups.some((g) => g.specs.length > 4)
+  const crates: CrateBox[] = []
+  const rowLabels: Triage['rowLabels'] = []
+  let gx = x0
+  for (const g of groups) {
+    const n = g.specs.length
+    const stacked = n > 4
+    const perRow = stacked ? Math.ceil(n / 2) : n
+    g.specs.forEach((spec, i) => {
+      const upper = stacked && i >= perRow
+      const col = upper ? i - perRow : i
+      crates.push({ spec, x: gx + col * (cw + 4) + (upper ? 2 : 0), y: floorLine + 4 - ch - (upper ? ch + 1 : 0), w: cw, h: ch, top: !stacked || upper || col >= n - perRow })
+    })
+    const gw = perRow * (cw + 4) - 4
+    const lw = Math.min(gw, artWidth(g.row, 11, 650) + 12)
+    const top = floorLine + 4 - ch - (stacked ? ch + 1 : 0)
+    rowLabels.push({ box: { x: gx + Math.floor((gw - lw) / 2), y: top - 20, w: lw, h: 12 }, text: g.row })
+    gx += gw + 4 + ROW_GAP
+  }
   const end = crates.length ? Math.max(...crates.map((c) => c.x + c.w)) : x0
   const W = Math.max(viewW, end + 16)
-  const rowW = Math.min(end, x0 + perRow * (cw + 4)) - x0
+  const rowW = end - x0
   const window: Box = { x: x0 + Math.floor((rowW - P.SIZE.window.w) / 2), y: Math.max(26, floorLine - (twoHigh ? 2 : 1) * ch - P.SIZE.window.h - 60), ...P.SIZE.window }
   const rug: Box = { x: table.x - 16, y: floorLine + 12, w: table.w + 32, h: 22 }
   const noteR = note.x + note.w
@@ -94,7 +111,7 @@ export function layoutTriage(snap: LibrarySnapshot | null, viewW: number, H: num
     { x: window.x - 8 - P.SIZE.wallSconce.w, y: window.y + 14, ...P.SIZE.wallSconce },
     { x: window.x + window.w + 8, y: window.y + 14, ...P.SIZE.wallSconce }
   ]
-  return { kind: 'triage', W, H, floorLine, floorY, door, table, surface, books, note, sign, window, lamp, clock, pendant, band, sconces, rug, crates, unverified: inbox.filter((i) => i.unverified).length }
+  return { kind: 'triage', W, H, floorLine, floorY, door, table, surface, books, note, sign, window, lamp, clock, pendant, band, sconces, rug, crates, rowLabels, unverified: inbox.filter((i) => i.unverified).length }
 }
 
 export function drawTriage(bm: Bitmap, t: Triage, C: ShelfPalette, s: DrawState): TextItem[] {
@@ -178,6 +195,14 @@ export function drawTriage(bm: Bitmap, t: Triage, C: ShelfPalette, s: DrawState)
     const face = P.crateLabel(c)
     texts.push({ text: c.spec.name, x: face.x + 1, y: face.y - 2, w: face.w - 2, h: face.h + 4, size: 11, min: 11, weight: 650, color: C.ink, lines: 2, leading: 1.02 })
     if (s.target === id) outline(paint, c, C.accent)
+  }
+  for (const l of t.rowLabels) {
+    const b = l.box
+    paint(b.x, b.y, b.w, b.h, C.brassDark)
+    paint(b.x + 1, b.y, b.w - 2, 1, C.brassLight)
+    paint(b.x + 1, b.y + 1, b.w - 2, b.h - 2, C.brass)
+    paint(b.x + 2, b.y + 2, b.w - 4, b.h - 4, C.card)
+    texts.push({ text: l.text, x: b.x + 2, y: b.y + 1, w: b.w - 4, h: b.h - 2, size: 11, min: 10, weight: 650, color: C.ink })
   }
   P.lamp(paint, C, t.lamp, s.night)
 

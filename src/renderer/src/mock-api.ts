@@ -221,8 +221,14 @@ export function mockApi(): StacksApi {
       fire({ type: 'collections' })
     },
     addFiles: async (paths, opts) => {
-      // No DOI to look up, so the details are guesses from the file name.
-      const r = paths.map((p) => added(p.split('/').pop()!.replace(/\.\w+$/, '').toLowerCase().replace(/[^a-z0-9]+/g, ''), { title: p.split('/').pop()!, unverified: true }, opts?.collection))
+      // A reference file brings two canned entries; a PDF has no DOI to look up, so its details are guesses from the name.
+      const bibs = paths.filter((p) => /\.(bib|bibtex|ris|nbib|xml|json)$/i.test(p))
+      paths = paths.filter((p) => !bibs.includes(p))
+      const refs = bibs.flatMap((_, i) => [
+        added(`imported${i}a`, { title: 'An imported reference', authors: [{ family: 'Sample', given: 'A.' }], year: 2024, journal: 'Imported Journal' }, opts?.collection),
+        added(`imported${i}b`, { title: 'Another imported reference', authors: [{ family: 'Example', given: 'B.' }], year: 2025, journal: 'Imported Journal' }, opts?.collection)
+      ])
+      const r = [...refs, ...paths.map((p) => added(p.split('/').pop()!.replace(/\.\w+$/, '').toLowerCase().replace(/[^a-z0-9]+/g, ''), { title: p.split('/').pop()!, unverified: true }, opts?.collection))]
       return { ok: true, keys: r.flatMap((x) => (x.ok ? x.keys : [])), duplicates: r.flatMap((x) => (x.ok ? x.duplicates : [])) }
     },
     addText: async (text, opts) => {
@@ -274,6 +280,8 @@ export function mockApi(): StacksApi {
     },
     exportBibtex: async (keys) => keys.map((k) => `@article{${k},\n  title = {${find(k).title}}\n}`).join('\n\n'),
     reveal: async () => undefined,
+    // No dialog in the browser build: pretend the user picked one file.
+    chooseFiles: async (kind) => [kind === 'bib' ? '/Users/you/Downloads/references.bib' : '/Users/you/Downloads/Sample paper.pdf'],
     pathForFile: (f) => `/Users/you/Downloads/${f.name}`,
     onEvent: (cb) => {
       listeners.add(cb)

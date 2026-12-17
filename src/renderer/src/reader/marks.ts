@@ -7,9 +7,11 @@
 // - With no tool on, a selection gets a small bubble: Highlight, or Copy as quote.
 // - Click a mark for its popover: colour, kind, note, Copy as quote, Delete; for an agent's
 //   proposed mark, Keep or Dismiss.
+// - A selection that becomes a mark or a quote snaps to whole words (hold ⌥ to keep it exact); a plain
+//   selection for ⌘C stays character-exact, as in Preview.
 import type { AppHost } from '../contracts'
 import type { Highlight, Item, Rect } from '../../../shared/types'
-import { cleanText, quote, rangeText } from './copy'
+import { cleanText, quote, rangeText, snapRangeToWords } from './copy'
 import { clamp, esc, h } from './dom'
 import { icon } from './icons'
 import type { PageView } from './pages'
@@ -34,6 +36,8 @@ export class Marks {
   private undoStack: Highlight[][] = []
   private pop: { el: HTMLElement; id: string } | null = null
   private bubble: HTMLElement | null = null
+  /** ⌥ was held when the last selection was made: marks keep it character-exact instead of snapping to words. */
+  private exact = false
 
   constructor(private view: PageView, private host: AppHost, private item: () => Item | undefined) {
     view.scroller.style.setProperty('--hl-cur', `var(--hl${this.color})`)
@@ -204,14 +208,25 @@ export class Marks {
     if ((e.target as HTMLElement).closest('.rd-pop, .rd-bubble')) return
     const range = this.selectionInPages()
     if (!range || !rangeText(range).trim()) return
+    this.exact = e.altKey
     if (this.tool && TEXT_TOOLS.includes(this.tool)) this.markSelection(this.tool)
     else if (!this.tool) this.showBubble(range)
   }
 
+  /** The range a mark or quote is made from: the selection snapped to whole words, unless ⌥ was held.
+   * The visible selection is left alone, so a plain selection for ⌘C stays character-exact. */
+  private markRange(range: Range, exact = this.exact): Range {
+    if (exact) return range
+    const snapped = range.cloneRange()
+    snapRangeToWords(snapped, this.view.pagesEl)
+    return snapped
+  }
+
   /** Turn the current selection into marks of a kind, one per page it spans. Returns the first mark's id. */
-  markSelection(kind: Highlight['kind'], color = this.color): string | null {
-    const range = this.selectionInPages()
-    if (!range) return null
+  markSelection(kind: Highlight['kind'], color = this.color, exact = this.exact): string | null {
+    const sel = this.selectionInPages()
+    if (!sel) return null
+    const range = this.markRange(sel, exact)
     const made: Highlight[] = []
     for (let p = 1; p <= this.view.pageCount; p++) {
       const slot = this.view.slot(p)
@@ -248,9 +263,10 @@ export class Marks {
     b.addEventListener('pointerdown', (e) => e.preventDefault()) // keep the selection
     b.addEventListener('click', (e) => {
       const act = (e.target as HTMLElement).closest('button')?.dataset.act
-      if (act === 'hl') this.markSelection('highlight')
+      const exact = this.exact || (e as MouseEvent).altKey
+      if (act === 'hl') this.markSelection('highlight', this.color, exact)
       if (act === 'quote') {
-        void this.copyQuote(rangeText(range), page)
+        void this.copyQuote(rangeText(this.markRange(range, exact)), page)
         this.hideBubble()
       }
     })
