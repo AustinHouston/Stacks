@@ -18,6 +18,9 @@ export interface AppHost {
   addFiles(paths: string[], collection?: string): Promise<void>
   /** While files are dragged over the window: name the collection the drop would go to (null = New arrivals). */
   dropHint(collectionName: string | null): void
+  /** Select an item and show the inspector. In the Shelf view, where the inspector is normally hidden, it slides in
+   *  over the right edge until closed (Esc or its close button) or the view changes. */
+  showInspector(key: string): void
   /** Show a short message in the status bar. */
   status(text: string): void
 }
@@ -70,13 +73,22 @@ export interface Plank {
 
 /** The scene as the raccoon needs to know it: where it can walk, climb, nap and poke about. */
 export interface StageGeometry {
+  /** Which scene is showing: the hall of stack ends, one collection's room, or the triage room. */
+  scene: 'hall' | 'room' | 'triage'
   width: number // art pixels of the visible scene
   height: number
   floorY: number // y of the floor the raccoon walks on
   planks: Plank[] // every visible shelf plank
   bookcaseTops: Plank[] // tops of bookcases (napping spots)
   cart: { x: number; y: number; w: number; h: number } | null // New arrivals cart
-  signs: { x: number; y: number; w: number; h: number; unpushed: boolean }[] // project shelf signs
+  signs: { x: number; y: number; w: number; h: number; unpushed: boolean }[] // project signs (stack ends in the hall)
+  /** The room's door (rooms and triage), where the raccoon comes in after you. */
+  door: { x: number; y: number; w: number; h: number } | null
+  /** Optional extras for scene-specific bits; the raccoon makes do without them. */
+  rug?: { x0: number; x1: number } // the hall runner's extent along the floor
+  lamp?: { x: number; y: number; w: number; h: number } // the room's reading lamp
+  table?: { x: number; y: number; w: number; h: number } // the triage table
+  crates?: { x: number; y: number; w: number; h: number }[] // the triage crates
   /** The book spines on a plank near x, for pulling one out or dusting it. */
   bookNear(x: number, y: number): { x: number; y: number; w: number; h: number; item: Item } | null
 }
@@ -100,6 +112,7 @@ export type RaccoonEvent =
   | 'agent-proposal'
   | 'unpushed' // a project shelf has commits to push
   | 'search-empty'
+  | 'scene' // the scene changed (entered a room, went back to the hall): re-read geometry and come in
 
 export interface Raccoon {
   /** Advance the animation to time `now` (ms). Returns true when it changed and needs drawing. */

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws:"
+    />
+    <title>Props lab</title>
+    <style>
+      body { margin: 0; font: 13px/1.4 -apple-system, BlinkMacSystemFont, sans-serif; background: var(--bg, #1b1720); color: var(--text, #e9e2d8); }
+      .bar { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 12px; background: var(--panel, #241f2a); border-bottom: 1px solid var(--border, #4a4256); }
+      .bar b { margin-right: 4px; }
+      button { font: inherit; background: var(--panelAlt, #2e2836); color: inherit; border: 1px solid var(--border, #4a4256); border-radius: 5px; padding: 3px 9px; cursor: pointer; }
+      button[aria-pressed='true'] { background: var(--accent, #cc4a3c); border-color: var(--accent, #cc4a3c); color: var(--accentText, #fff); }
+      h2 { font-size: 13px; font-weight: 600; margin: 18px 12px 6px; color: var(--muted, #b9aec4); }
+      .row { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-end; margin: 0 12px; }
+      figure { margin: 0; }
+      figcaption { font-size: 11px; color: var(--muted, #b9aec4); margin-top: 3px; }
+      canvas { display: block; image-rendering: pixelated; }
+    </style>
+  </head>
+  <body>
+    <div class="bar" id="bar"><b>Props lab</b></div>
+    <main id="out"></main>
+    <script type="module" src="./src/shelf/props-lab.ts"></script>
+  </body>
+</html>

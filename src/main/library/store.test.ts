@@ -251,6 +251,119 @@ describe('Library', () => {
   }, 10000)
 })
 
+describe('Hand order (Shelf view rooms)', () => {
+  it('saves a collection’s order, keeping only its own items once each', async () => {
+    const lib = await newLib()
+    await lib.addText(BIB)
+    const ml = await lib.createCollection('ML', undefined, 'Reading')
+    await lib.updateItems(['lecun2015deep', 'geim2007rise'], { collections: [ml.id] })
+    await lib.updateItem('geim2007rise', { collections: [] })
+    events = []
+    await lib.setOrder(ml.id, ['nope', 'geim2007rise', 'lecun2015deep', 'lecun2015deep', 5 as never])
+    expect(lib.collections[0].order).toEqual(['lecun2015deep'])
+    expect(events).toEqual([{ type: 'collections' }])
+    expect(await readFile(join(lib.root, 'collections.json'), 'utf8')).toBe('[\n  { "id": "ml", "name": "ML", "row": "Reading", "order": ["lecun2015deep"] }\n]\n')
+    await expect(lib.setOrder('missing', [])).rejects.toThrow(/no collection missing/)
+  })
+
+  it('appends newly filed items and drops ones that leave or are removed', async () => {
+    const lib = await newLib()
+    await lib.addText(BIB)
+    const ml = await lib.createCollection('ML')
+    const other = await lib.createCollection('Other')
+    await lib.updateItem('lecun2015deep', { collections: [ml.id, other.id] })
+    await lib.setOrder(ml.id, ['lecun2015deep'])
+    const order = () => lib.collections.find((c) => c.id === ml.id)!.order
+
+    // Filed by an edit, and by a drop on the collection.
+    await lib.updateItems(['geim2007rise'], { collections: [ml.id] })
+    expect(order()).toEqual(['lecun2015deep', 'geim2007rise'])
+    const p = join(dir, 'drop.pdf')
+    await writeFile(p, makePdf('Some words', '/Title (A Paper Dropped On The Shelf)'))
+    const r = await lib.addFiles([p], { collection: ml.id })
+    if (!r.ok) throw new Error(r.error)
+    expect(order()).toEqual(['lecun2015deep', 'geim2007rise', r.keys[0]])
+    // Editing an item that stays in the collection doesn't move it.
+    await lib.updateItem('lecun2015deep', { starred: true })
+    expect(order()).toEqual(['lecun2015deep', 'geim2007rise', r.keys[0]])
+
+    // Unfiled, removed.
+    await lib.updateItem('lecun2015deep', { collections: [other.id] })
+    expect(order()).toEqual(['geim2007rise', r.keys[0]])
+    await lib.removeItems([r.keys[0]])
+    expect(order()).toEqual(['geim2007rise'])
+    // An accepted proposal an agent filed by hand gets a place at the end.
+    await lib.addText('@article{hohenberg1964inhomogeneous, author={Hohenberg, P.}, title={Inhomogeneous Electron Gas}, year={1964}}')
+    await lib.updateItem('hohenberg1964inhomogeneous', { proposedBy: 'Claude' })
+    lib.collections.find((c) => c.id === ml.id)!.order = ['geim2007rise'] // as if collections.json was written before the agent filed it
+    lib.items.set('hohenberg1964inhomogeneous', { ...lib.get('hohenberg1964inhomogeneous'), collections: [ml.id] })
+    await lib.acceptProposal(['hohenberg1964inhomogeneous'])
+    expect(order()).toEqual(['geim2007rise', 'hohenberg1964inhomogeneous'])
+
+    // What's on disk matches, and a collection without an order never gets one.
+    const again = await Library.open(lib.root, deps())
+    expect(again.collections).toEqual([
+      { id: 'ml', name: 'ML', order: ['geim2007rise', 'hohenberg1964inhomogeneous'] },
+      { id: 'other', name: 'Other' }
+    ])
+  })
+
+  it('keeps collections.json stable through a reload and rewrite', async () => {
+    const lib = await newLib()
+    await lib.addText(BIB)
+    const ml = await lib.createCollection('ML', undefined, 'Reading')
+    await lib.updateItems(['lecun2015deep', 'geim2007rise'], { collections: [ml.id] })
+    await lib.setOrder(ml.id, ['geim2007rise', 'lecun2015deep'])
+    const text = await readFile(join(lib.root, 'collections.json'), 'utf8')
+    expect(text).toBe('[\n  { "id": "ml", "name": "ML", "row": "Reading", "order": ["geim2007rise", "lecun2015deep"] }\n]\n')
+    await lib.close()
+    const again = await Library.open(lib.root, deps())
+    await again.updateCollection(ml.id, { name: 'ML' })
+    expect(await readFile(join(lib.root, 'collections.json'), 'utf8')).toBe(text)
+    // Dropping the order goes back to sorting by year.
+    await again.updateCollection(ml.id, { order: null as never })
+    expect(again.collections[0]).not.toHaveProperty('order')
+  })
+})
+
+describe('Unverified items', () => {
+  it('marks a PDF added from guesses, and clears the mark when its details are edited', async () => {
+    const lib = await newLib()
+    const p = join(dir, 'Brown 1983 guessed.pdf')
+    await writeFile(p, makePdf('Nothing to identify here'))
+    const r = await lib.addFiles([p])
+    if (!r.ok) throw new Error(r.error)
+    const key = r.keys[0]
+    expect(lib.get(key)).toMatchObject({ unverified: true, inbox: true })
+    expect(await readFile(join(lib.root, 'items', key, 'item.json'), 'utf8')).toMatch(/"inbox": true,\n  "unverified": true\n}/)
+
+    // Reading, starring, tagging or filing it doesn't confirm the details.
+    await lib.updateItem(key, { read: 'reading', lastPage: 1, starred: true, tags: ['x'], inbox: undefined })
+    expect(lib.get(key).unverified).toBe(true)
+    await lib.updateItems([key], { rating: 3 })
+    expect(lib.get(key).unverified).toBe(true)
+    // Nor does sending back the same details unchanged.
+    await lib.updateItem(key, { title: lib.get(key).title })
+    expect(lib.get(key).unverified).toBe(true)
+
+    await lib.updateItem(key, { year: 1984 })
+    expect(lib.get(key)).not.toHaveProperty('unverified')
+    expect(await readFile(join(lib.root, 'items', key, 'item.json'), 'utf8')).not.toContain('unverified')
+  })
+
+  it('clears the mark from a bulk details edit, and never marks references from a file or paste', async () => {
+    const lib = await newLib()
+    await lib.addText(BIB)
+    expect(lib.list().some((i) => i.unverified)).toBe(false)
+    const p = join(dir, 'x.pdf')
+    await writeFile(p, makePdf('Plain text'))
+    const r = await lib.addFiles([p])
+    if (!r.ok) throw new Error(r.error)
+    await lib.updateItems([r.keys[0]], { journal: 'Nature' })
+    expect(lib.get(r.keys[0])).not.toHaveProperty('unverified')
+  })
+})
+
 describe('Session', () => {
   it('creates ~/Stacks the first time, remembers it, and lists project libraries', async () => {
     const home = join(dir, 'home')

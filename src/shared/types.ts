@@ -52,6 +52,8 @@ export interface Item {
   retracted?: boolean
   publishedVersion?: string // for a preprint: DOI of the published version, when one is known
   inbox?: boolean // new and not yet triaged: waits on the New arrivals cart
+  /** Details were guessed from the file (name, PDF info), not confirmed online. Cleared when the user edits the details. */
+  unverified?: boolean
   proposedBy?: string // set when an agent proposed this item; it stays in the Inbox until accepted
 }
 
@@ -60,6 +62,9 @@ export interface Collection {
   name: string
   parent?: string // nesting
   row?: string // which row (aisle) of the Shelf view it stands in, e.g. "Reading"; default "Collections"
+  /** Hand-arranged order of its books in the Shelf view room (item keys). Keys missing from it go at the end
+   *  in the order they were filed; keys no longer in the collection are ignored. Absent: sorted by year. */
+  order?: string[]
 }
 
 export type SignKind = 'local' | 'git-local' | 'git-remote' | 'cloud'
@@ -145,6 +150,8 @@ export interface StacksApi {
   updateItem(key: string, patch: Partial<Omit<Item, 'key'>>): Promise<Item>
   /** The same patch on many items, with one `changed` event. A null/undefined value deletes the field. */
   updateItems(keys: string[], patch: Partial<Omit<Item, 'key'>>): Promise<void>
+  /** Save the hand-arranged order of a collection's books (the Shelf view room). */
+  setOrder(collection: string, keys: string[]): Promise<void>
   /** Add PDFs (or .bib/.ris/EndNote XML/CSL JSON files) by absolute path. New items land in the Inbox. */
   addFiles(paths: string[], opts?: AddOptions): Promise<AddResult>
   /** Add from a DOI, arXiv ID, URL, or pasted BibTeX/RIS text. */
@@ -171,7 +178,7 @@ export interface StacksApi {
 
 /** Method names forwarded over IPC; keep in step with StacksApi (pathForFile and onEvent are local). */
 export const API_METHODS = [
-  'openLibrary', 'chooseLibrary', 'snapshot', 'updateItem', 'updateItems', 'addFiles', 'addText', 'removeItems',
+  'openLibrary', 'chooseLibrary', 'snapshot', 'updateItem', 'updateItems', 'setOrder', 'addFiles', 'addText', 'removeItems',
   'createCollection', 'updateCollection', 'deleteCollection', 'readPdf', 'getNotes', 'setNotes',
   'getHighlights', 'setHighlights', 'acceptProposal', 'rejectProposal', 'exportBibtex', 'reveal'
 ] as const

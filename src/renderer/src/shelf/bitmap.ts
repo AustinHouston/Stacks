@@ -66,8 +66,59 @@ export class Bitmap {
     for (let yy = y0; yy < y1; yy++) d.fill(v, yy * this.w + x0, yy * this.w + x1)
   }
 
-  readonly paint: Paint = (x, y, w, h, c) => this.fill(x, y, w, h, this.color(c, false))
-  readonly paintDim: Paint = (x, y, w, h, c) => this.fill(x, y, w, h, this.color(c, true))
+  private alphas = new Map<string, { a: number; c: RGB }>()
+  /** A translucent colour (rgba(), or #rrggbbaa) mixes into what's there instead of covering it. */
+  private translucent(c: string): { a: number; c: RGB } | null {
+    if (c[0] === '#' ? c.length !== 9 : !c.startsWith('rgba')) return null
+    let t = this.alphas.get(c)
+    if (!t) {
+      const a = c[0] === '#' ? parseInt(c.slice(7, 9), 16) / 255 : Number(c.match(/[\d.]+/g)?.[3] ?? 1)
+      t = { a, c: rgb(c) }
+      this.alphas.set(c, t)
+    }
+    return t.a < 1 ? t : null
+  }
+
+  readonly paint: Paint = (x, y, w, h, c) => {
+    const t = this.translucent(c)
+    if (t) this.blend(x, y, w, h, t.c, t.a)
+    else this.fill(x, y, w, h, this.color(c, false))
+  }
+  readonly paintDim: Paint = (x, y, w, h, c) => {
+    const t = this.translucent(c)
+    if (t) this.blend(x, y, w, h, mix(t.c, this.dimTo, this.dimT), t.a)
+    else this.fill(x, y, w, h, this.color(c, true))
+  }
+
+  /** Mix every pixel of a rectangle `t` of the way toward a colour (light, shadow, haze). */
+  blend(x: number, y: number, w: number, h: number, to: RGB, t: number): void {
+    let x0 = x | 0
+    let y0 = y | 0
+    let x1 = (x + w) | 0
+    let y1 = (y + h) | 0
+    if (x0 < 0) x0 = 0
+    if (y0 < 0) y0 = 0
+    if (x1 > this.w) x1 = this.w
+    if (y1 > this.h) y1 = this.h
+    if (x0 >= x1 || y0 >= y1 || t <= 0) return
+    const d = this.data
+    const [tr, tg, tb] = to
+    for (let yy = y0; yy < y1; yy++) {
+      for (let i = yy * this.w + x0, e = yy * this.w + x1; i < e; i++) {
+        const v = d[i]
+        const r = v & 255
+        const g = (v >>> 8) & 255
+        const b = (v >>> 16) & 255
+        d[i] = ((255 << 24) | (Math.round(b + (tb - b) * t) << 16) | (Math.round(g + (tg - g) * t) << 8) | Math.round(r + (tr - r) * t)) >>> 0
+      }
+    }
+  }
+
+  /** The colour of one pixel. */
+  at(x: number, y: number): RGB {
+    const v = this.data[(y | 0) * this.w + (x | 0)] ?? 0
+    return [v & 255, (v >>> 8) & 255, (v >>> 16) & 255]
+  }
 
   copyTo(ctx: CanvasRenderingContext2D): void {
     ctx.putImageData(this.image, 0, 0)

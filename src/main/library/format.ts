@@ -6,17 +6,17 @@ import type { Collection, Highlight, Item, LibraryFile, Person } from '../../sha
 export const ITEM_FIELDS = [
   'type', 'title', 'authors', 'year', 'journal', 'volume', 'issue', 'pages', 'doi', 'arxiv', 'url', 'abstract',
   'tags', 'collections', 'added', 'read', 'lastPage', 'opened', 'starred', 'rating', 'pdf', 'retracted',
-  'publishedVersion', 'inbox', 'proposedBy'
+  'publishedVersion', 'inbox', 'unverified', 'proposedBy'
 ] as const
 
 const PERSON_FIELDS = ['family', 'given']
 const PDF_FIELDS = ['hash', 'pages', 'size']
-const COLLECTION_FIELDS = ['id', 'name', 'parent', 'row']
+const COLLECTION_FIELDS = ['id', 'name', 'parent', 'row', 'order']
 const LIBRARY_FIELDS = ['stacks', 'name', 'kind', 'projects']
 
 /** An object as one line of JSON with its keys in `order` (unknown keys after, sorted), undefined left out. */
 function inline(o: Record<string, unknown>, order: string[]): string {
-  const parts = Object.entries(ordered(o, order)).map(([k, v]) => `${JSON.stringify(k)}: ${JSON.stringify(v)}`)
+  const parts = Object.entries(ordered(o, order)).map(([k, v]) => `${JSON.stringify(k)}: ${Array.isArray(v) ? `[${v.map((x) => JSON.stringify(x)).join(', ')}]` : JSON.stringify(v)}`)
   return parts.length ? `{ ${parts.join(', ')} }` : '{}'
 }
 
@@ -114,7 +114,14 @@ export function serializeCollections(cs: Collection[]): string {
 export function parseCollections(text: string): Collection[] {
   const a = JSON.parse(text)
   if (!Array.isArray(a)) return []
-  return a.filter((c) => c && typeof c.id === 'string').map((c) => ({ ...c, name: typeof c.name === 'string' ? c.name : c.id }))
+  return a
+    .filter((c) => c && typeof c.id === 'string')
+    .map((c) => {
+      const out = { ...c, name: typeof c.name === 'string' ? c.name : c.id }
+      // A hand-edited `order` that isn't a list of keys is dropped (the room falls back to sorting by year).
+      if ('order' in out) Array.isArray(out.order) ? (out.order = out.order.filter((k: unknown) => typeof k === 'string')) : delete out.order
+      return out
+    })
 }
 
 export function serializeLibraryFile(f: LibraryFile): string {

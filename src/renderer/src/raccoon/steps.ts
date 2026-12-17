@@ -5,17 +5,20 @@ import type { Plank, StageGeometry } from '../contracts'
 
 /** Something in the raccoon's paws. `at` is the paw ('1' back, '2' front) or both ('chest'). */
 export interface Held {
-  k: 'book' | 'card' | 'stamp' | 'hammer' | 'duster' | 'flashlight'
+  k: 'book' | 'card' | 'stamp' | 'hammer' | 'duster' | 'flashlight' | 'broom'
   at: '1' | '2' | 'chest'
   color?: string
   open?: boolean
   flip?: boolean // upside down
   stamped?: boolean
+  /** a shelf book's own size (spine width, height), for one pulled off a shelf */
+  w?: number
+  h?: number
 }
 
 /** Something the raccoon puts in the scene for a while. */
 export interface Prop {
-  k: 'ladder' | 'gap' | 'flatBook' | 'basin' | 'tower' | 'lamp' | 'robot' | 'card' | 'keys' | 'tumble'
+  k: 'ladder' | 'gap' | 'flatBook' | 'basin' | 'tower' | 'lamp' | 'robot' | 'card' | 'keys' | 'tumble' | 'door' | 'hump' | 'crate' | 'pile' | 'spine'
   x: number
   y: number
   w?: number
@@ -31,7 +34,7 @@ export interface Prop {
 
 /** Marks drawn over everything: Zzz, sparkles, dust, speech dots, words. */
 export interface Fx {
-  k: 'glyph' | 'sparkle' | 'dust' | 'drops' | 'bubble' | 'text' | 'glow' | 'lines' | 'wind'
+  k: 'glyph' | 'sparkle' | 'dust' | 'drops' | 'bubble' | 'text' | 'glow' | 'lines' | 'wind' | 'stars' | 'beam'
   x: number
   y: number
   s?: string
@@ -53,8 +56,11 @@ export interface State {
   props: Prop[]
   fx: Fx[]
   clip: number | null // rows at or below this y are hidden (inside the cart)
+  clipX: [number, number] | null // only columns x0..x1 show (peeking round a door)
   hang: boolean // asleep with the tail over a ledge
   rugLift: boolean
+  jingle: boolean // the keys swing
+  off: boolean // may stand past the scene's edges (coming in from the side)
 }
 
 export interface Ctx {
@@ -63,7 +69,7 @@ export interface Ctx {
   rng: () => number
   now: number
   night: boolean
-  /** The rug's centre: the raccoon's reading spot. */
+  /** The raccoon's reading spot: clear floor, an aisle's mouth in the hall. */
   rugX: number
   /** A plank that appeared recently, for the new-plank reaction. */
   newPlank: Plank | null
@@ -96,30 +102,35 @@ export function duration(st: Step, c: Ctx): number {
  */
 export function ownFloor(g: StageGeometry): StageGeometry {
   const tops = g.bookcaseTops.filter((t) => t.y < g.floorY).sort((a, b) => b.y - a.y)
-  let ceiling = g.floorY - 220
+  let ceiling = g.floorY - 2000
   if (tops.length) {
     let lo = tops[0].y
     for (const t of tops) {
-      if (lo - t.y > 40) break
+      if (lo - t.y > 140) break
       lo = Math.min(lo, t.y)
     }
-    ceiling = lo - 24
+    ceiling = lo - 60
   }
   const keep = (y: number): boolean => y <= g.floorY && y >= ceiling
   return {
     ...g,
     planks: g.planks.filter((p) => keep(p.y)),
     bookcaseTops: g.bookcaseTops.filter((t) => keep(t.y)),
-    signs: g.signs.filter((s) => keep(s.y + s.h) && s.y >= ceiling - 10),
-    cart: g.cart && g.cart.y + g.cart.h <= g.floorY + 2 && g.cart.y >= ceiling ? g.cart : null,
+    signs: g.signs.filter((s) => s.y + s.h <= g.floorY + 2 && s.y + s.h >= ceiling),
+    cart: g.cart && g.cart.y + g.cart.h <= g.floorY + 8 && g.cart.y >= ceiling ? g.cart : null,
+    door: g.door && g.door.y + g.door.h <= g.floorY + 8 && g.door.w >= 8 ? g.door : null,
     bookNear: g.bookNear
   }
 }
 
 
-export const HALF = 8 // half the figure's width
-export const REACH_UP = 13 // a raised front paw is this far above the feet
-export const PAW_X = 5 // and this far in front
+export const HALF = 14 // half the figure's width
+export const TALL = 48 // ears to toes
+export const REACH_UP = 45 // a raised front paw is this far above the feet
+export const PAW_X = 13 // and this far in front
+export const FWD = 21 // a paw held straight out is this far in front, and this far up
+export const WALK = 30 // an amble, px/s
+export const HURRY = 60
 
 export function clampX(g: StageGeometry, x: number): number {
   if (g.width < HALF * 2) return Math.round(g.width / 2)
@@ -130,7 +141,7 @@ export function clampX(g: StageGeometry, x: number): number {
 export function surfaceAt(g: StageGeometry, x: number, y: number): [number, number] {
   if (y === g.floorY) return [HALF, Math.max(HALF, g.width - HALF)]
   for (const p of [...g.planks, ...g.bookcaseTops]) {
-    if (p.y === y && x >= p.x0 - 1 && x <= p.x1 + 1) return [Math.min(p.x1, p.x0 + 6), Math.max(p.x0, p.x1 - 6)]
+    if (p.y === y && x >= p.x0 - 1 && x <= p.x1 + 1) return [Math.min(p.x1, p.x0 + 10), Math.max(p.x0, p.x1 - 10)]
   }
   return [x, x]
 }
@@ -142,7 +153,7 @@ export const pickOf = <T>(rng: () => number, xs: readonly T[]): T => xs[Math.flo
 
 // ---------- Step builders ----------
 
-type PoseSet = Partial<Pick<State, 'body' | 'head' | 'tail' | 'headDy' | 'dx' | 'dy' | 'face' | 'held' | 'hang' | 'clip' | 'rugLift'>>
+type PoseSet = Partial<Pick<State, 'body' | 'head' | 'tail' | 'headDy' | 'dx' | 'dy' | 'face' | 'held' | 'hang' | 'clip' | 'clipX' | 'rugLift' | 'jingle'>>
 type PoseFn = (c: Ctx, t: number, u: number) => void
 
 /** Hold a pose for a while; `fn` may animate it. */
@@ -177,33 +188,46 @@ export function cycle(ms: Num, every: number, frames: PoseSet[], base: PoseSet =
   })
 }
 
-/** Walk along the surface it's on to x (clamped to that surface), about `speed` px/s. */
-export function walk(target: Num, speed = 13, opts: { carry?: boolean; keepFace?: boolean; with?: (c: Ctx, x: number) => void } = {}): Step {
+/** Walk along the surface it's on to x (clamped to that surface), about `speed` px/s. `free` walks
+ *  past the scene's edges (coming in from the side) and, with `y`, along a slope (out of a doorway). */
+export function walk(target: Num, speed = WALK, opts: { carry?: boolean; keepFace?: boolean; free?: boolean; y?: Num; with?: (c: Ctx, x: number) => void } = {}): Step {
   let x0 = 0
   let x1 = 0
+  let y0 = 0
+  let y1 = 0
   return {
     enter: (c) => {
-      const [a, b] = surfaceAt(c.g, c.s.x, c.s.y)
       x0 = c.s.x
-      x1 = Math.round(Math.max(a, Math.min(b, clampX(c.g, val(target, c)))))
+      y0 = c.s.y
+      y1 = opts.y === undefined ? y0 : Math.round(val(opts.y, c))
+      if (opts.free) x1 = Math.round(val(target, c))
+      else {
+        const [a, b] = surfaceAt(c.g, c.s.x, c.s.y)
+        x1 = Math.round(Math.max(a, Math.min(b, clampX(c.g, val(target, c)))))
+      }
       if (x1 !== x0 && !opts.keepFace) c.s.face = x1 > x0 ? 1 : -1
       c.s.head = 'auto'
-      c.s.tail = speed > 14 ? 'out' : 'auto'
+      c.s.tail = speed > WALK + 5 ? 'out' : 'auto'
       c.s.headDy = 0
       c.s.dx = 0
       c.s.dy = 0
     },
-    ms: () => (Math.abs(x1 - x0) / speed) * 1000,
+    ms: () => (Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) / speed) * 1000,
     at: (c, t, u) => {
       c.s.x = Math.round(lerp(x0, x1, u))
+      c.s.y = Math.round(lerp(y0, y1, u))
       // legs keep pace with the distance covered, a frame every few pixels
-      const f = Math.floor(Math.abs(c.s.x - x0) / Math.max(2, Math.round(speed / 5))) % 4
+      const moved = Math.max(Math.abs(c.s.x - x0), Math.abs(c.s.y - y0))
+      const f = Math.floor(moved / 5) % 4
+      const moving = x0 !== x1 || y0 !== y1
       if (opts.carry) c.s.body = 'carry'
-      else c.s.body = x0 === x1 ? 'stand' : ['walk1', 'stand', 'walk2', 'stand'][f]
-      c.s.dy = x0 !== x1 && f % 2 === 0 ? -1 : 0
+      else c.s.body = moving ? ['walk1', 'walk2', 'walk3', 'walk2'][f] : 'stand'
+      c.s.dy = moving && f % 2 === 1 ? -1 : 0
+      c.s.jingle = moving && f >= 2
       if (u >= 1) {
         c.s.body = opts.carry ? 'carry' : 'stand'
         c.s.dy = 0
+        c.s.jingle = false
       }
       opts.with?.(c, c.s.x)
     }
@@ -211,7 +235,7 @@ export function walk(target: Num, speed = 13, opts: { carry?: boolean; keepFace?
 }
 
 /** A hop in an arc to (x, y). */
-export function hop(tx: Num, ty: Num, h = 5): Step {
+export function hop(tx: Num, ty: Num, h = 12): Step {
   let x0 = 0
   let y0 = 0
   let x1 = 0
@@ -227,11 +251,11 @@ export function hop(tx: Num, ty: Num, h = 5): Step {
       c.s.tail = 'out'
       c.s.dy = 0
     },
-    ms: () => 300 + Math.abs(y1 - y0) * 14 + Math.abs(x1 - x0) * 8,
+    ms: () => 380 + Math.abs(y1 - y0) * 6 + Math.abs(x1 - x0) * 4,
     at: (c, _t, u) => {
       c.s.x = Math.round(lerp(x0, x1, u))
       c.s.y = Math.round(lerp(y0, y1, u) - 4 * (h + Math.max(0, y0 - y1) * 0.25) * u * (1 - u))
-      c.s.body = u < 0.15 || u > 0.85 ? 'stand' : 'walk1'
+      c.s.body = u < 0.15 || u > 0.85 ? 'crouch' : u < 0.5 ? 'armsUp' : 'walk1'
       if (u >= 1) {
         c.s.y = y1
         c.s.body = 'stand'
@@ -246,7 +270,7 @@ export function ladderOf(c: Ctx): Prop | undefined {
 }
 
 /** Climb the ladder (which must be at the raccoon's x) to feet height y. */
-export function climb(ty: Num, speed = 15): Step {
+export function climb(ty: Num, speed = 40): Step {
   let y0 = 0
   let y1 = 0
   return {
@@ -260,7 +284,7 @@ export function climb(ty: Num, speed = 15): Step {
     ms: () => (Math.abs(y1 - y0) / speed) * 1000,
     at: (c, t, u) => {
       c.s.y = Math.round(lerp(y0, y1, u))
-      c.s.body = Math.floor(t / 220) % 2 ? 'climb2' : 'climb1'
+      c.s.body = Math.floor(t / 260) % 2 ? 'climb2' : 'climb1'
       if (u >= 1) c.s.body = 'climb1'
     }
   }
@@ -275,14 +299,14 @@ export function ladderIn(lx: Num, top: Num): Step[] {
     later((c) => {
       x = clampX(c.g, val(lx, c))
       side = c.s.x <= x ? -1 : 1 // the side the raccoon stands on
-      if (x + side * 8 < HALF || x + side * 8 > c.g.width - HALF) side = side === 1 ? -1 : 1
-      from = clampX(c.g, x - side * 18)
+      if (x + side * 22 < HALF || x + side * 22 > c.g.width - HALF) side = side === 1 ? -1 : 1
+      from = clampX(c.g, x - side * 44)
       const lad = ladderOf(c)
       if (lad && Math.abs(lad.x - x) <= 1) return []
-      return [walk(x + side * 8)]
+      return [walk(x + side * 22)]
     }),
     {
-      ms: 650,
+      ms: 800,
       enter: (c) => {
         const top0 = Math.max(0, Math.round(val(top, c)))
         c.s.props = c.s.props.filter((p) => p.k !== 'ladder')
@@ -298,7 +322,7 @@ export function ladderIn(lx: Num, top: Num): Step[] {
         lad.alpha = Math.min(1, u * 2.5)
       }
     },
-    walk(() => x, 10, { keepFace: true })
+    walk(() => x, 24, { keepFace: true })
   ]
 }
 
@@ -312,13 +336,13 @@ export function ladderOut(): Step {
       const lad = ladderOf(c)
       x0 = lad?.x ?? 0
       dir = c.s.x <= x0 ? 1 : -1
-      if (x0 + dir * 18 > c.g.width - HALF || x0 + dir * 18 < HALF) dir = -dir
+      if (x0 + dir * 44 > c.g.width - HALF || x0 + dir * 44 < HALF) dir = -dir
       c.s.body = 'stand'
     },
     at: (c, _t, u) => {
       const lad = ladderOf(c)
       if (!lad) return
-      lad.x = Math.round(x0 + dir * 18 * ease(u))
+      lad.x = Math.round(x0 + dir * 44 * ease(u))
       lad.alpha = 1 - u
       if (u >= 1) c.s.props = c.s.props.filter((p) => p.k !== 'ladder')
     }
@@ -326,13 +350,13 @@ export function ladderOut(): Step {
 }
 
 /** Get from wherever it is to feet height y at x: walk, hop, or fetch the ladder and climb. */
-export function goTo(tx: Num, ty: Num, speed = 13): Step {
+export function goTo(tx: Num, ty: Num, speed = WALK): Step {
   return later((c) => {
     const x = clampX(c.g, val(tx, c))
     const y = Math.min(c.g.floorY, Math.round(val(ty, c)))
     const lad = ladderOf(c)
     if (lad && c.s.clip === null && Math.abs(lad.x - x) <= 1 && Math.abs(c.s.x - x) <= 1 && c.s.y !== c.g.floorY) {
-      return [climb(y, speed > 13 ? 24 : 15)] // already on the ladder here
+      return [climb(y, speed > WALK ? 64 : 40)] // already on the ladder here
     }
     const [a, b] = surfaceAt(c.g, c.s.x, c.s.y)
     if (c.s.y === y && c.s.clip === null && x >= a && x <= b) return [walk(x, speed)]
@@ -340,8 +364,8 @@ export function goTo(tx: Num, ty: Num, speed = 13): Step {
     const [ta, tb] = surfaceAt(c.g, x, y)
     const real = y === c.g.floorY || tb > ta || c.g.planks.concat(c.g.bookcaseTops).some((p) => p.y === y && x >= p.x0 && x <= p.x1)
     if (y === c.g.floorY) steps.push(walk(x, speed))
-    else if (real && c.g.floorY - y <= 12) steps.push(walk(x - 9 * (c.s.x <= x ? 1 : -1), speed), hop(x, y, 4))
-    else steps.push(...ladderIn(x, y - 10), climb(y, speed > 13 ? 24 : 15))
+    else if (real && c.g.floorY - y <= 36) steps.push(walk(x - 24 * (c.s.x <= x ? 1 : -1), speed), hop(x, y, 10))
+    else steps.push(...ladderIn(x, y - 28), climb(y, speed > WALK ? 64 : 40))
     return steps
   })
 }
@@ -353,22 +377,22 @@ export function getDown(): Step {
     const g = c.g
     if (s.clip !== null) {
       const cart = g.cart
-      const out = cart ? (cart.x - HALF - 2 >= HALF ? cart.x - HALF - 2 : cart.x + cart.w + HALF + 2) : s.x
-      return [now((c2) => (c2.s.clip = null)), hop(out, g.floorY, 6)]
+      const out = cart ? (cart.x + cart.w + HALF + 4 <= g.width - HALF ? cart.x + cart.w + HALF + 4 : cart.x - HALF - 4) : s.x
+      return [now((c2) => (c2.s.clip = null)), hop(out, g.floorY, 14)]
     }
     if (s.y === g.floorY) return []
     const lad = ladderOf(c)
     if (lad) {
       const [a, b] = surfaceAt(g, s.x, s.y)
-      if (lad.x >= a - 1 && lad.x <= b + 1) return [walk(lad.x, 10), climb(g.floorY), ladderOut()]
+      if (lad.x >= a - 1 && lad.x <= b + 1) return [walk(lad.x, 24), climb(g.floorY), ladderOut()]
     }
-    if (g.floorY - s.y <= 14) {
+    if (g.floorY - s.y <= 40) {
       const dir = s.face
-      let x = s.x + dir * 8
-      if (x < HALF || x > g.width - HALF) x = s.x - dir * 8
-      return [hop(x, g.floorY, 4)]
+      let x = s.x + dir * 22
+      if (x < HALF || x > g.width - HALF) x = s.x - dir * 22
+      return [hop(x, g.floorY, 8)]
     }
-    return [...ladderIn(s.x, s.y - 10).slice(1), climb(g.floorY), ladderOut()]
+    return [...ladderIn(s.x, s.y - 28).slice(1), climb(g.floorY), ladderOut()]
   })
 }
 
@@ -376,19 +400,63 @@ export function getDown(): Step {
 export function reachSpot(c: Ctx, bx: number, by: number, up: boolean): { x: number; y: number; face: 1 | -1 } {
   const g = c.g
   let face: 1 | -1 = c.s.x <= bx ? 1 : -1
-  let x = bx - face * PAW_X
+  const reach = up ? PAW_X : FWD
+  let x = bx - face * reach
   if (x < HALF || x > g.width - HALF) {
     face = face === 1 ? -1 : 1
-    x = bx - face * PAW_X
+    x = bx - face * reach
   }
-  // from the floor if it can reach: a raised paw goes 13 px up, a forward one about 5
+  // from the floor if it can reach: a raised paw goes REACH_UP up, a forward one FWD
   if (g.floorY - by <= REACH_UP + 3) return { x: clampX(g, x), y: g.floorY, face }
-  const lift = up ? REACH_UP : 5
+  const lift = up ? REACH_UP : FWD
   const y = Math.min(g.floorY, Math.round(by + lift))
-  if (g.floorY - y <= 4) return { x: clampX(g, x), y: g.floorY, face }
+  if (g.floorY - y <= 8) return { x: clampX(g, x), y: g.floorY, face }
   // stand on a plank or bookcase top if there's one just under its feet
   const cx = clampX(g, x)
-  const under = [...g.planks, ...g.bookcaseTops].filter((p) => cx >= p.x0 + 4 && cx <= p.x1 - 4 && p.y >= y - 3 && p.y <= y + 8)
+  const under = [...g.planks, ...g.bookcaseTops].filter((p) => cx >= p.x0 + 8 && cx <= p.x1 - 8 && p.y >= y - 6 && p.y <= y + 20)
   if (under.length) return { x: cx, y: under.reduce((a, b) => (Math.abs(a.y - y) <= Math.abs(b.y - y) ? a : b)).y, face }
   return { x: cx, y, face }
+}
+
+// ---------- Optional scene details ----------
+
+export interface Box {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+/**
+ * Details the raccoon can use when the shelf provides them; StageGeometry doesn't carry them (yet),
+ * so they're read if present and every bit works without them.
+ */
+export interface StageExtras {
+  rug?: { x0: number; x1: number } // where the rug lies along the floor
+  lamp?: Box // a room's floor lamp
+  table?: Box // the triage room's table (its top is y)
+  crates?: Box[] // the triage room's crates
+}
+
+export function extrasOf(g: StageGeometry): StageExtras {
+  const e = g as StageGeometry & StageExtras
+  const okBox = (b: unknown): b is Box => !!b && typeof (b as Box).x === 'number' && typeof (b as Box).y === 'number' && (b as Box).w > 0 && (b as Box).h > 0
+  return {
+    rug: e.rug && typeof e.rug.x0 === 'number' && e.rug.x1 > e.rug.x0 ? e.rug : undefined,
+    lamp: okBox(e.lamp) ? e.lamp : undefined,
+    table: okBox(e.table) ? e.table : undefined,
+    crates: Array.isArray(e.crates) ? e.crates.filter(okBox) : undefined
+  }
+}
+
+/** The gaps between bookcases (stack ends in the hall) wide enough to stand in: their centres. */
+export function aisles(g: StageGeometry): number[] {
+  const tops = [...g.bookcaseTops].sort((a, b) => a.x0 - b.x0)
+  const out: number[] = []
+  for (let i = 0; i + 1 < tops.length; i++) {
+    const a = tops[i].x1
+    const b = tops[i + 1].x0
+    if (b - a >= HALF * 2 + 4) out.push(Math.round((a + b) / 2))
+  }
+  return out.filter((x) => x >= HALF && x <= g.width - HALF)
 }

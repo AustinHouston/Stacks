@@ -54,6 +54,7 @@ const handlers: Handlers = {
   snapshot: () => getSession().snapshot(),
   updateItem: async (key, patch) => (await ready()).updateItem(str(key), obj(patch)),
   updateItems: async (keys, patch) => (await ready()).updateItems(strs(keys), obj(patch)),
+  setOrder: async (id, keys) => (await ready()).setOrder(str(id), Array.isArray(keys) ? keys.filter((k): k is string => typeof k === 'string') : []),
   addFiles: async (paths, opts) => (await ready()).addFiles(strs(paths), addOpts(opts)),
   addText: async (text, opts) => (await ready()).addText(str(text).slice(0, 2_000_000), addOpts(opts)),
   removeItems: async (keys) => (await ready()).removeItems(strs(keys)),

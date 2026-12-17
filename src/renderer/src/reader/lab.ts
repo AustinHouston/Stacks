@@ -20,6 +20,7 @@ const host: AppHost = {
   peek: (key) => peek.toggle(key, host),
   addFiles: async (paths) => void (await api.addFiles(paths)),
   dropHint: () => undefined,
+  showInspector: (key) => store.select([key]),
   status: (t) => console.log('[status]', t)
 }
 reader.mount(document.getElementById('view-reader')!, host)

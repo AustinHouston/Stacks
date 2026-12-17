@@ -1,12 +1,14 @@
-// The raccoon librarian: a small pixel raccoon in round glasses, a cardigan and a ring of keys, who
-// potters about the Shelf view getting into harmless shenanigans. The shelf calls tick(now) on a
+// The raccoon librarian: a pixel raccoon about one shelf tall, in round glasses, a cardigan and a
+// ring of keys, who potters about the Shelf view (the hall, the rooms, the triage room) getting into
+// harmless shenanigans, and follows you in when the scene changes. The shelf calls tick(now) on a
 // slow timer and redraws when it returns true, then draw(paint) after the scene.
 //
-//   brain.ts   what it's doing (scripts, schedule, reactions, staying out of the way)
-//   bits.ts    the shenanigans and reactions themselves
-//   steps.ts   timed steps: walking, hopping, the ladder
-//   sprites.ts the pixel art, as string grids
-//   draw.ts    painting it all
+//   brain.ts   what it's doing (scripts, schedule, reactions, scenes, staying out of the way)
+//   bits.ts    the shenanigans and reactions themselves, and which scenes each belongs in
+//   steps.ts   timed steps: walking, hopping, the ladder; scene helpers
+//   sprites.ts the pixel art: hand-drawn part grids and posed parts (see its header)
+//   rig.ts     the little raster the parts are built on
+//   draw.ts    painting it all, with its props and marks
 import type { Paint, Raccoon, RaccoonEvent, RaccoonHost } from '../contracts'
 import { reducedMotion as systemReducedMotion } from '../theme'
 import { BITS, REACTIONS } from './bits'
@@ -68,10 +70,11 @@ export function createRaccoon(host: RaccoonHost, opts: BrainOptions = {}): Racco
       if (!look) return false
       const { f, x: fx, y: fy } = figureFor(look)
       if (look.clip !== null && y >= look.clip) return false
+      if (look.clipX && (x < look.clipX[0] || x > look.clipX[1])) return false
       const i = Math.floor(x) - fx
       const j = Math.floor(y) - fy
       if (i < 0 || j < 0 || i >= f.w || j >= f.h) return false
-      return f.px[j * f.w + i] !== null
+      return f.px[j * f.w + i] !== null || f.over[j * f.w + i] !== null
     },
     click(): void {
       brain.click()

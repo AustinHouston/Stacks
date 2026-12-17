@@ -57,6 +57,10 @@ const host: AppHost = {
     }
   },
   dropHint: (name) => setDropHint(name),
+  showInspector: (key) => {
+    store.select([key])
+    if (store.view === 'shelves') document.body.classList.add('inspector-over')
+  },
   status: (text) => {
     $('status').textContent = text
     clearTimeout(statusTimer)
@@ -81,6 +85,7 @@ function showView(): void {
   $('view-btn-table').setAttribute('aria-selected', String(v === 'table'))
   $('view-btn-shelves').setAttribute('aria-selected', String(v === 'shelves'))
   document.body.dataset.view = v
+  document.body.classList.remove('inspector-over')
   if (v !== 'reader') {
     lastList = v
     localStorage.setItem('stacks.view', v)
@@ -114,6 +119,24 @@ $('lib-name').onclick = async () => {
 
 // ---------- Keys ----------
 const typing = (t: EventTarget | null): boolean => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))
+
+// The inspector over the Shelf view closes with its button or Esc (before the shelf sees Esc).
+const inspectorClose = document.createElement('button')
+inspectorClose.id = 'inspector-close'
+inspectorClose.setAttribute('aria-label', 'Close details')
+inspectorClose.textContent = '×'
+inspectorClose.onclick = () => document.body.classList.remove('inspector-over')
+document.querySelector('.columns')!.appendChild(inspectorClose)
+window.addEventListener(
+  'keydown',
+  (e) => {
+    if (e.key !== 'Escape' || !document.body.classList.contains('inspector-over') || typing(e.target)) return
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    document.body.classList.remove('inspector-over')
+  },
+  true
+)
 
 window.addEventListener('keydown', (e) => {
   const mod = e.metaKey || e.ctrlKey

@@ -61,6 +61,19 @@ button { font: inherit; color: inherit; }
 .view { position: absolute; inset: 0; overflow: auto; }
 /* The reader takes the whole width: its own sidebar has thumbnails, contents and highlights. */
 body[data-view='reader'] .columns { grid-template-columns: 1fr; }
+/* The Shelf view fills the window too. Its inspector comes in over the right edge on request (host.showInspector). */
+body[data-view='shelves'] .columns { grid-template-columns: 1fr; position: relative; }
+body[data-view='shelves'] #sidebar,
+body[data-view='shelves'] #inspector { display: none; }
+body[data-view='shelves'].inspector-over #inspector {
+  display: block; position: absolute; top: 0; right: 0; bottom: 0; width: var(--inspector-w); z-index: 20;
+}
+#inspector-close { display: none; }
+body[data-view='shelves'].inspector-over #inspector-close {
+  display: grid; place-items: center; position: absolute; top: 8px; right: 8px; z-index: 21;
+  width: 24px; height: 24px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer;
+}
+body[data-view='shelves'].inspector-over #inspector-close:hover { background: var(--hover, rgba(127,127,127,.15)); color: var(--text); }
 body[data-view='reader'] #sidebar,
 body[data-view='reader'] #inspector { display: none; }
 

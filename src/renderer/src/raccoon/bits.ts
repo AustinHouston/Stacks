@@ -1,19 +1,28 @@
 // What the raccoon gets up to: pottering, the idle shenanigans, and its reactions to the library.
 // Each returns a script (a list of steps), or null when the scene doesn't allow it (no planks to
-// climb, no cart to hide in). Books it handles are only drawn: nothing here changes any data.
+// climb, no cart to hide in, the wrong room). Books it handles are only drawn: nothing here changes
+// any data.
 import type { Plank, RaccoonEvent, StageGeometry } from '../contracts'
 import type { Item } from '../../../shared/types'
 import {
+  Box,
   Ctx,
+  FWD,
   Fx,
   HALF,
+  HURRY,
   Held,
   Prop,
+  REACH_UP,
   Step,
+  TALL,
+  WALK,
+  aisles,
   between,
   clampX,
   climb,
   cycle,
+  extrasOf,
   getDown,
   goTo,
   hop,
@@ -32,6 +41,7 @@ import {
 
 export type Script = { name: string; kind: 'potter' | 'bit' | 'reaction' | 'aside'; steps: Step[] }
 export type Plan = (c: Ctx) => Step[] | null
+type Scene = StageGeometry['scene']
 
 // Spine colours for books it brings itself.
 export const SPINES = ['#7c3632', '#36604a', '#30446c', '#b28c3e', '#326e70', '#64426a', '#a25836', '#72703e', '#566480', '#aa6c6a', '#4a5836', '#845e3a', '#788e72', '#702a44', '#d6c6a4', '#8c9eb0']
@@ -43,32 +53,37 @@ export function spineOf(item: { key: string }): string {
   return SPINES[(h >>> 0) % SPINES.length]
 }
 
-const PAW = 5 // a forward paw's reach
 const RED = '#e0303a'
+const YELLOW = '#ffec27'
+const CREAM = '#fff1e8'
 
 // ---------- helpers ----------
 
-const mark = (c: Ctx, s: string, color = '#fff1e8', dy = 0): Fx => ({ k: 'glyph', s, x: c.s.x + c.s.face * 3, y: c.s.y - 23 + dy, color })
+/** A mark over its head ('!', '?', a note). */
+const mark = (c: Ctx, s: string, color = CREAM, dy = 0): Fx => ({ k: 'glyph', s, x: c.s.x + c.s.face * 8 - 3, y: c.s.y - TALL - 14 + dy, color })
+const headTop = (c: Ctx): number => c.s.y - TALL
 
 function book(color: string, at: Held['at'] = 'chest', extra: Partial<Held> = {}): Held {
   return { k: 'book', at, color, ...extra }
 }
 
+type Found = { x: number; y: number; w: number; h: number; item: Item; plank: Plank }
+
 /** A book on some plank, for pulling out or dusting. Prefers low, reachable planks. */
-function findBook(c: Ctx, want?: (it: Item) => boolean): { x: number; y: number; w: number; h: number; item: Item; plank: Plank } | null {
+function findBook(c: Ctx, want?: (it: Item) => boolean): Found | null {
   const g = c.g
-  const planks = [...g.planks].filter((p) => p.x1 - p.x0 >= 10 && p.y <= g.floorY)
+  const planks = g.planks.filter((p) => p.x1 - p.x0 >= 24 && p.y <= g.floorY)
   if (!planks.length) return null
   planks.sort((a, b) => b.y - a.y)
-  const found: { x: number; y: number; w: number; h: number; item: Item; plank: Plank }[] = []
+  const found: Found[] = []
   for (const p of planks.slice(0, 6)) {
     for (let k = 0; k < 6; k++) {
-      const x = Math.round(between(c.rng, p.x0 + 3, p.x1 - 3))
+      const x = Math.round(between(c.rng, p.x0 + 6, p.x1 - 6))
       const b = g.bookNear(x, p.y)
       if (!b || b.h <= 0 || b.w <= 0) continue
       if (want && !want(b.item)) continue
-      if (b.x + b.w / 2 < HALF + 6 || b.x + b.w / 2 > g.width - HALF - 6) continue
-      if (!c.clear(b.x - 2, b.x + b.w + 2, p.y)) continue
+      if (b.x + b.w / 2 < HALF + 24 || b.x + b.w / 2 > g.width - HALF - 24) continue
+      if (!c.clear(b.x - 4, b.x + b.w + 4, p.y)) continue
       found.push({ ...b, plank: p })
     }
     if (found.length >= 3) break
@@ -96,16 +111,30 @@ function floorSpot(c: Ctx, x: number, w: number): { x: number; face: 1 | -1 } {
   const g = c.g
   let face: 1 | -1 = x < g.width / 2 ? 1 : -1
   let px = clampX(g, x)
-  if (face === 1 && px + 4 + w > g.width - 1) px = clampX(g, g.width - 5 - w)
-  if (face === -1 && px - 4 - w < 1) px = clampX(g, 5 + w)
-  if (px + face * (4 + w) < 1 || px + face * (4 + w) > g.width - 1) face = face === 1 ? -1 : 1
+  const need = HALF + w
+  if (face === 1 && px + need > g.width - 2) px = clampX(g, g.width - 2 - need)
+  if (face === -1 && px - need < 2) px = clampX(g, 2 + need)
+  if (px + face * need < 1 || px + face * need > g.width - 1) face = face === 1 ? -1 : 1
   return { x: px, face }
 }
 
 const face = (f: 1 | -1 | ((c: Ctx) => 1 | -1)): Step => now((c) => (c.s.face = typeof f === 'function' ? f(c) : f))
+const turn = (): Step => face((c) => (c.s.face === 1 ? -1 : 1))
 const wipe = (c: Ctx): void => {
   c.s.held = []
 }
+const drop = (k: Prop['k']) => (c: Ctx) => (c.s.props = c.s.props.filter((p) => p.k !== k))
+const sparkleAt = (x: number, y: number, t: number, every = 180): Fx => ({ k: 'sparkle', x, y, n: Math.floor(t / every) })
+
+/** It noticed: a little start, with a '!' over its head. */
+const notice = (): Step =>
+  pose(600, { body: 'stand', head: 'wide', tail: 'up' }, (c, t) => {
+    c.s.dy = t < 180 ? -4 : t < 280 ? -2 : 0
+    c.s.fx = [mark(c, '!', YELLOW)]
+  })
+
+/** A happy little nod. */
+const nod = (ms = 900): Step => pose(ms, { body: 'stand', head: 'shut' }, (c, t) => (c.s.headDy = Math.floor(t / 250) % 2))
 
 // ---------- pottering ----------
 
@@ -118,45 +147,54 @@ export function potter(c: Ctx): Script {
     // wander somewhere, avoiding the book under the pointer
     let x = c.s.x
     for (let k = 0; k < 8; k++) {
-      const t = clampX(g, c.s.x + (c.rng() < 0.5 ? -1 : 1) * between(c.rng, 12, 70))
+      const t = clampX(g, c.s.x + (c.rng() < 0.5 ? -1 : 1) * between(c.rng, 30, 160))
       if (c.clear(Math.min(t, c.s.x) - HALF, Math.max(t, c.s.x) + HALF, g.floorY)) {
         x = t
         break
       }
     }
-    steps.push(walk(x, 9), pose(between(c.rng, 1500, 4000), { body: 'stand', head: 'auto', tail: 'auto' }))
+    steps.push(walk(x, 24), pose(between(c.rng, 1500, 4000), { body: 'stand', head: 'auto', tail: 'auto' }))
     return { name: 'wander', kind: 'potter', steps }
   }
   if (r < 0.5) {
     steps.push(
       pose(1000, { body: 'stand', head: 'side', tail: 'auto' }),
       pose(900, { body: 'stand', head: 'back', tail: 'auto' }),
-      face((c2) => (c2.s.face === 1 ? -1 : 1)),
+      turn(),
       pose(900, { body: 'stand', head: 'side', tail: 'auto' }),
       pose(800, { body: 'stand', head: 'auto', tail: 'auto' })
     )
     return { name: 'look-around', kind: 'potter', steps }
   }
   if (r < 0.68) {
-    steps.push(pose(between(c.rng, 5000, 11000), { body: 'sit', head: 'auto', tail: 'auto' }))
+    steps.push(
+      pose(between(c.rng, 5000, 11000), { body: 'sit', head: 'auto', tail: 'auto' }, (c2, t) => {
+        // the odd scratch behind the ear
+        const k = Math.floor(t / 2600) % 4
+        c2.s.body = k === 2 && t % 2600 < 900 ? 'sitWave' : 'sit'
+        if (c2.s.body === 'sitWave') c2.s.head = 'shut'
+      })
+    )
     return { name: 'sit', kind: 'potter', steps }
   }
   return { name: 'read', kind: 'potter', steps: [...steps, ...readSteps(c, between(c.rng, 10000, 22000))] }
 }
 
-/** Sit on the rug and read its own book; at night, by a desk lamp. */
+/** Sit at its reading spot and read its own book; at night, by a desk lamp it brings. Now and then
+ *  the book is upside down until it notices. */
 function readSteps(c: Ctx, ms: number): Step[] {
   const color = pickOf(c.rng, SPINES)
+  const upside = c.rng() < 0.35
   let side: 1 | -1 = 1
   return [
-    walk((c2) => c2.rugX, 9),
+    walk((c2) => c2.rugX, 24),
     later((c2) => {
-      side = c2.s.x + 13 < c2.g.width ? 1 : -1
+      side = c2.s.x + 30 < c2.g.width ? 1 : -1
       if (!c2.night) return []
       return [
         now((c3) => {
-          c3.s.face = side === 1 ? -1 : 1
-          c3.s.props.push({ k: 'lamp', x: c3.s.x + side * 9, y: c3.g.floorY, on: false })
+          c3.s.face = side
+          c3.s.props.push({ k: 'lamp', x: clampX(c3.g, c3.s.x + side * 24), y: c3.g.floorY, on: false })
         }),
         pose(500, { body: 'front', head: 'auto' }),
         now((c3) => {
@@ -165,17 +203,30 @@ function readSteps(c: Ctx, ms: number): Step[] {
         })
       ]
     }),
-    face(() => (c.night ? (side === 1 ? 1 : -1) : side)),
-    pose(ms, { body: 'sitHold', head: 'autoRead', tail: 'auto', held: [book(color, 'chest', { open: true })] }, (c2, t) => {
-      const turning = t % 3600 > 3400
+    face(() => (side === 1 ? -1 : 1)),
+    pose(ms, { body: 'sitHold', head: 'autoRead', tail: 'curl', held: [book(color, 'chest', { open: true, flip: upside })] }, (c2, t) => {
       const h = c2.s.held[0]
-      if (h) h.flip = false
-      c2.s.headDy = turning ? 0 : 0
-      if (h) h.open = !turning
+      if (!h) return
+      if (upside && t > 3500 && t < 5200) {
+        // ...wait
+        c2.s.head = t < 4300 ? 'squint' : 'wide'
+        c2.s.fx = t > 4300 ? [mark(c2, '!', YELLOW)] : []
+        return
+      }
+      if (upside && t >= 5200 && t < 5700) {
+        h.flip = false
+        c2.s.head = 'shut'
+        c2.s.fx = []
+        return
+      }
+      c2.s.head = 'autoRead'
+      c2.s.fx = []
+      // turning a page every so often
+      h.open = t % 4200 < 3900
     }),
     now((c2) => {
       wipe(c2)
-      c2.s.props = c2.s.props.filter((p) => p.k !== 'lamp')
+      drop('lamp')(c2)
     })
   ]
 }
@@ -185,48 +236,69 @@ export const POTTER: Record<string, Plan> = { read: (c) => readSteps(c, 20000) }
 
 // ---------- idle shenanigans ----------
 
-export const BIT_NAMES = ['ladder', 'book-swap', 'nap', 'dust', 'wash', 'tower', 'peek', 'stamp', 'night'] as const
+export const BIT_NAMES = ['ladder', 'book-swap', 'nap', 'dust', 'lamp', 'wash', 'tower', 'peek', 'ride', 'stamp', 'night', 'sweep', 'ruck', 'roll', 'peer', 'sort'] as const
 export type BitName = (typeof BIT_NAMES)[number]
+
+const ALL: Scene[] = ['hall', 'room', 'triage']
+/** Where each bit makes sense. */
+export const BIT_SCENES: Record<BitName, readonly Scene[]> = {
+  ladder: ['room'],
+  'book-swap': ['room'],
+  nap: ['room', 'triage'],
+  dust: ['room'],
+  lamp: ['room'],
+  wash: ALL,
+  tower: ALL,
+  peek: ['hall'],
+  ride: ['hall'],
+  stamp: ALL,
+  night: ALL,
+  sweep: ['hall'],
+  ruck: ['hall'],
+  roll: ['hall'],
+  peer: ['hall'],
+  sort: ['triage']
+}
 
 export const BITS: Record<BitName, Plan> = {
   // push the rolling ladder along a row and ride it
   ladder: (c) => {
     const g = c.g
-    const cand = rows(g).filter((r) => r.x1 - r.x0 >= 40 && g.floorY - r.y >= 10)
+    const cand = rows(g).filter((r) => r.x1 - r.x0 >= 120 && g.floorY - r.y >= 30)
     if (!cand.length) return null
     const row = pickOf(c.rng, cand)
     const dir: 1 | -1 = Math.abs(c.s.x - row.x0) <= Math.abs(c.s.x - row.x1) ? 1 : -1
-    const a = clampX(g, dir === 1 ? row.x0 + 6 : row.x1 - 6)
-    const b = clampX(g, dir === 1 ? row.x1 - 6 : row.x0 + 6)
-    if (Math.abs(b - a) < 24) return null
-    const top = Math.max(2, row.y - 14)
-    const rung = Math.max(top + 12, g.floorY - 11)
+    const a = clampX(g, dir === 1 ? row.x0 + 14 : row.x1 - 14)
+    const b = clampX(g, dir === 1 ? row.x1 - 14 : row.x0 + 14)
+    if (Math.abs(b - a) < 70) return null
+    const top = Math.max(4, row.y - 34)
+    const rung = Math.max(top + 30, g.floorY - 22)
     let x0 = 0
     let x1 = 0
     return [
       getDown(),
       ...ladderIn(a, top),
       // push it along a little, then hop on
-      now((c2) => (c2.s.x = clampX(g, a - dir * 7))),
+      now((c2) => (c2.s.x = clampX(g, a - dir * 20))),
       {
         enter: (c2) => {
           x0 = c2.s.x
           c2.s.face = dir
-          c2.s.head = 'auto'
-          c2.s.tail = 'auto'
+          c2.s.head = 'squint'
+          c2.s.tail = 'out'
         },
         ms: 1600,
         at: (c2, t, u) => {
-          c2.s.x = Math.round(x0 + dir * 12 * u)
+          c2.s.x = Math.round(x0 + dir * 30 * u)
           c2.s.body = 'push'
           c2.s.dy = Math.floor(t / 200) % 2 ? -1 : 0
           const lad = ladderOf(c2)
-          if (lad) lad.x = c2.s.x + dir * 7
+          if (lad) lad.x = c2.s.x + dir * 20
         }
       },
       later((c2) => {
         const lad = ladderOf(c2)
-        return lad ? [hop(lad.x, rung, 3)] : []
+        return lad ? [hop(lad.x, rung, 8)] : []
       }),
       {
         enter: (c2) => {
@@ -234,19 +306,19 @@ export const BITS: Record<BitName, Plan> = {
           x1 = b
           c2.s.face = dir
         },
-        ms: () => (Math.abs(x1 - x0) / 22) * 1000 + 400,
+        ms: () => (Math.abs(x1 - x0) / 60) * 1000 + 400,
         at: (c2, t, u) => {
           const k = 1 - (1 - u) * (1 - u)
           c2.s.x = Math.round(lerp(x0, x1, k))
           c2.s.body = 'ride'
           c2.s.tail = 'out'
-          c2.s.head = u > 0.85 ? 'shut' : 'side'
+          c2.s.head = u > 0.85 ? 'happy' : 'side'
           const lad = ladderOf(c2)
           if (lad) lad.x = c2.s.x
-          c2.s.fx = u < 0.85 ? [{ k: 'wind', x: c2.s.x - dir * 10, y: c2.s.y - 10, n: Math.floor(t / 150) % 2, s: dir === 1 ? 'r' : 'l' }] : []
+          c2.s.fx = u < 0.85 ? [{ k: 'wind', x: c2.s.x - dir * 26, y: c2.s.y - 34, n: Math.floor(t / 150) % 2, s: dir === 1 ? 'r' : 'l' }] : []
         }
       },
-      pose(900, { body: 'climb1', head: 'shut', tail: 'auto' }, (c2, t) => (c2.s.fx = t < 600 ? [{ k: 'sparkle', x: c2.s.x + dir * 6, y: c2.s.y - 18, n: Math.floor(t / 200) }] : [])),
+      pose(900, { body: 'climb1', head: 'happy', tail: 'auto' }, (c2, t) => (c2.s.fx = t < 600 ? [sparkleAt(c2.s.x + dir * 16, c2.s.y - 44, t, 200)] : [])),
       climb(() => g.floorY),
       ladderOut(),
       pose(1200, { body: 'stand', head: 'auto', tail: 'auto' })
@@ -260,61 +332,62 @@ export const BITS: Record<BitName, Plan> = {
     const color = spineOf(b.item)
     const by = b.y + Math.round(b.h / 2)
     const spot = reachSpot(c, b.x + b.w / 2, by, false)
-    // the wrong place: lying on top of a neighbour a few books along
+    // the wrong place: lying across the tops of its neighbours a few books along
     const p = b.plank
-    let wx = b.x + b.w / 2 + (spot.face === 1 ? 9 : -9)
-    if (wx < p.x0 + 4 || wx > p.x1 - 4) wx = b.x + b.w / 2 - (spot.face === 1 ? 9 : -9)
+    let wx = b.x + b.w / 2 + (spot.face === 1 ? 26 : -26)
+    if (wx < p.x0 + 12 || wx > p.x1 - 12) wx = b.x + b.w / 2 - (spot.face === 1 ? 26 : -26)
     const nb = c.g.bookNear(Math.round(wx), p.y)
-    const wy = nb ? nb.y - 2 : p.y - 2
-    const ww = Math.max(5, Math.min(8, b.h - 2))
-    const wrong: Prop = { k: 'flatBook', x: Math.round(wx - ww / 2), y: wy, w: ww, h: 2, color }
+    const wy = nb ? nb.y - 6 : p.y - 6
+    const ww = Math.max(14, Math.min(26, b.h - 18))
+    const wrong: Prop = { k: 'flatBook', x: Math.round(wx - ww / 2), y: wy, w: ww, color }
     const gap: Prop = { k: 'gap', x: b.x, y: b.y, w: b.w, h: b.h }
+    const theBook = (at: Held['at'], extra: Partial<Held> = {}): Held => book(color, at, { w: b.w, h: b.h, ...extra })
     return [
       goTo(spot.x, spot.y),
       face(spot.face),
-      pose(600, { body: 'front', head: 'side', tail: 'auto' }),
+      pose(700, { body: 'front', head: 'side', tail: 'auto' }),
       now((c2) => {
         c2.s.props.push(gap)
-        c2.s.held = [book(color, '2')]
+        c2.s.held = [theBook('2')]
       }),
-      pose(500, { body: 'carry', head: 'auto', held: [book(color, 'chest')] }),
+      pose(500, { body: 'carry', head: 'auto', held: [theBook('chest')] }),
       // step back and read it, upside down
-      later((c2) => (c2.s.y === c2.g.floorY ? [walk(spot.x - spot.face * 13, 9, { carry: true })] : [now((c3) => (c3.s.face = c3.s.face === 1 ? -1 : 1))])),
+      later((c2) => (c2.s.y === c2.g.floorY ? [walk(spot.x - spot.face * 34, 24, { carry: true })] : [turn()])),
       pose(5200, { body: 'carry', head: 'autoRead', held: [book(color, 'chest', { open: true, flip: true })] }, (c2, t) => {
-        c2.s.fx = t > 2600 && t < 3800 ? [{ k: 'glyph', s: '?', x: c2.s.x + c2.s.face * 3, y: c2.s.y - 23, color: '#fff1e8' }] : []
+        c2.s.fx = t > 2600 && t < 3800 ? [mark(c2, '?')] : []
         c2.s.headDy = t > 2600 && t < 3800 ? 1 : 0
       }),
-      later((c2) => (c2.s.x !== spot.x ? [walk(spot.x, 9, { carry: true })] : [])),
+      later((c2) => (c2.s.x !== spot.x ? [walk(spot.x, 24, { carry: true })] : [])),
       face(spot.face),
       // back on the shelf, in the wrong place
-      pose(500, { body: 'front', head: 'auto', held: [book(color, '2')] }),
+      pose(500, { body: 'front', head: 'auto', held: [theBook('2')] }),
       now((c2) => {
         c2.s.held = []
         c2.s.props.push(wrong)
       }),
       pose(900, { body: 'stand', head: 'shut' }),
-      later((c2) => (c2.s.y === c2.g.floorY ? [walk(spot.x - spot.face * 12, 9)] : [now((c3) => (c3.s.face = c3.s.face === 1 ? -1 : 1))])),
+      later((c2) => (c2.s.y === c2.g.floorY ? [walk(spot.x - spot.face * 30, 24)] : [turn()])),
       pose(700, { body: 'stand', head: 'auto' }),
       // ...notices
       face(spot.face),
-      pose(1300, { body: 'stand', head: 'side' }, (c2, t) => {
-        c2.s.fx = [mark(c2, '!', '#ffec27')]
-        c2.s.dy = t < 150 ? -1 : 0
+      pose(1300, { body: 'stand', head: 'wide' }, (c2, t) => {
+        c2.s.fx = [mark(c2, '!', YELLOW)]
+        c2.s.dy = t < 150 ? -3 : 0
       }),
-      later((c2) => (c2.s.x !== spot.x ? [walk(spot.x, 12)] : [])),
+      later((c2) => (c2.s.x !== spot.x ? [walk(spot.x, 40)] : [])),
       face(spot.face),
       pose(500, { body: 'front', head: 'auto' }),
       now((c2) => {
         c2.s.props = c2.s.props.filter((q) => q !== wrong)
-        c2.s.held = [book(color, '2')]
+        c2.s.held = [theBook('2')]
       }),
-      pose(500, { body: 'carry', head: 'auto', held: [book(color, 'chest')] }),
-      pose(500, { body: 'front', head: 'auto', held: [book(color, '2')] }),
+      pose(500, { body: 'carry', head: 'auto', held: [theBook('chest')] }),
+      pose(500, { body: 'front', head: 'auto', held: [theBook('2')] }),
       now((c2) => {
         c2.s.held = []
         c2.s.props = c2.s.props.filter((q) => q !== gap)
       }),
-      pose(900, { body: 'stand', head: 'shut' }, (c2, t) => (c2.s.headDy = Math.floor(t / 250) % 2)),
+      nod(),
       getDown()
     ]
   },
@@ -322,28 +395,28 @@ export const BITS: Record<BitName, Plan> = {
   // nap on top of a bookcase with the tail hanging over the edge
   nap: (c) => {
     const g = c.g
-    const tops = g.bookcaseTops.filter((t) => t.x1 - t.x0 >= 22 && t.y < g.floorY - 4)
+    const tops = g.bookcaseTops.filter((t) => t.x1 - t.x0 >= 56 && t.y < g.floorY - 10)
     if (!tops.length) return null
     const t = pickOf(c.rng, tops)
     // sleep at one end with the tail over the edge; the ladder goes at the other end
     const left = c.rng() < 0.5
-    const sx = left ? Math.max(t.x0 + 10, 11) : Math.min(t.x1 - 10, g.width - 11)
-    const lx = left ? Math.min(t.x1 - 5, sx + 14) : Math.max(t.x0 + 5, sx - 14)
+    const sx = left ? Math.max(t.x0 + 22, HALF + 10) : Math.min(t.x1 - 22, g.width - HALF - 10)
+    const lx = left ? Math.min(t.x1 - 14, sx + 40) : Math.max(t.x0 + 14, sx - 40)
     const ms = between(c.rng, 25000, 40000)
     return [
       goTo(lx, t.y),
-      walk(sx, 8),
+      walk(sx, 20),
       face(left ? 1 : -1),
       pose(1200, { body: 'armsUp', head: 'ahh', tail: 'auto' }),
-      pose(900, { body: 'sit', head: 'shut', tail: 'auto' }),
-      pose(ms, { body: 'sleep', head: 'shut', tail: 'none', hang: true }, (c2, tt) => {
+      pose(900, { body: 'sit', head: 'sleep', tail: 'auto' }),
+      pose(ms, { body: 'sleep', head: 'sleep', tail: 'none', hang: true }, (c2, tt) => {
         const n = Math.floor(tt / 1100) % 4
         c2.s.tail = Math.floor(tt / 1100) % 7 === 5 ? 'hangSway' : 'none'
-        const [hx, hy] = [c2.s.x + c2.s.face * 9, c2.s.y - 10]
+        const [hx, hy] = [c2.s.x + c2.s.face * 16, c2.s.y - 28]
         const fx: Fx[] = []
-        if (n >= 1) fx.push({ k: 'glyph', s: 'z', x: hx, y: hy - 3, color: '#fff1e8' })
-        if (n >= 2) fx.push({ k: 'glyph', s: 'z', x: hx + c2.s.face * 3, y: hy - 7, color: '#fff1e8' })
-        if (n >= 3) fx.push({ k: 'glyph', s: 'Z', x: hx + c2.s.face * 5, y: hy - 13, color: '#fff1e8' })
+        if (n >= 1) fx.push({ k: 'glyph', s: 'z', x: hx, y: hy, color: CREAM })
+        if (n >= 2) fx.push({ k: 'glyph', s: 'z', x: hx + c2.s.face * 7, y: hy - 10, color: CREAM })
+        if (n >= 3) fx.push({ k: 'glyph', s: 'Z', x: hx + c2.s.face * 12, y: hy - 22, color: CREAM })
         c2.s.fx = fx
       }),
       pose(1300, { body: 'armsUp', head: 'ahh', hang: false, tail: 'auto' }),
@@ -362,16 +435,18 @@ export const BITS: Record<BitName, Plan> = {
     return [
       goTo(spot.x, spot.y),
       face(spot.face),
-      cycle(2800, 260, [{ body: 'front' }, { body: 'reach' }], { head: 'auto', tail: 'auto', held: [{ k: 'duster', at: '2' }] }, (c2, t) => {
+      cycle(2800, 260, [{ body: 'front' }, { body: 'point' }], { head: 'squint', tail: 'auto', held: [{ k: 'duster', at: '2' }] }, (c2, t) => {
         c2.s.fx = [{ k: 'dust', x: bx, y: by, n: Math.floor(t / 260) }]
       }),
-      pose(700, { body: 'stand', head: 'ahh', held: [{ k: 'duster', at: '2' }] }, (c2, t) => (c2.s.headDy = t > 350 ? -1 : 0)),
-      pose(900, { body: 'stand', head: 'shut', held: [{ k: 'duster', at: '2' }] }, (c2, t) => {
-        c2.s.dy = t < 150 ? -1 : 0
-        c2.s.dx = t < 300 ? -c2.s.face : 0
+      pose(900, { body: 'stand', head: 'sniff', held: [{ k: 'duster', at: '2' }] }, (c2, t) => (c2.s.headDy = t > 450 ? -1 : 0)),
+      pose(700, { body: 'stand', head: 'ahh', held: [{ k: 'duster', at: '2' }] }, (c2, t) => (c2.s.headDy = t > 350 ? -2 : -1)),
+      pose(1000, { body: 'stand', head: 'squint', held: [{ k: 'duster', at: '2' }] }, (c2, t) => {
+        c2.s.dy = t < 150 ? -3 : 0
+        c2.s.dx = t < 300 ? -c2.s.face * 2 : 0
+        c2.s.headDy = t < 300 ? 2 : 0
         c2.s.fx = [
-          { k: 'dust', x: c2.s.x + c2.s.face * 9, y: c2.s.y - 10, n: 10 + Math.floor(t / 200) },
-          { k: 'sparkle', x: c2.s.x + c2.s.face * 6, y: c2.s.y - 5, n: Math.floor(t / 150) }
+          { k: 'dust', x: c2.s.x + c2.s.face * 20, y: c2.s.y - 30, n: 10 + Math.floor(t / 200) },
+          sparkleAt(c2.s.x + c2.s.face * 14, c2.s.y - 34, t, 150)
         ]
       }),
       pose(900, { body: 'front', head: 'blink', held: [] }),
@@ -380,52 +455,113 @@ export const BITS: Record<BitName, Plan> = {
     ]
   },
 
-  // wash a book in a tiny basin and fan its pages dry
+  // read under the lamp, nod off, drop the book, wake with a start, pretend nothing happened
+  lamp: (c) => {
+    const g = c.g
+    const L = extrasOf(g).lamp
+    const color = pickOf(c.rng, SPINES)
+    const own = !L
+    const lampX = L ? L.x + L.w / 2 : clampX(g, c.rugX + 24)
+    const side: 1 | -1 = lampX + 30 < g.width - HALF ? 1 : -1 // it sits on this side of the lamp
+    const sx = clampX(g, lampX + side * 26)
+    let bookAt = 0
+    return [
+      getDown(),
+      walk(sx, 24),
+      ...(own
+        ? [
+            now((c2: Ctx) => c2.s.props.push({ k: 'lamp', x: clampX(g, lampX), y: g.floorY, on: false })),
+            face(side === 1 ? -1 : 1),
+            pose(500, { body: 'front', head: 'auto' }),
+            now((c2: Ctx) => {
+              const l = c2.s.props.find((p) => p.k === 'lamp')
+              if (l) l.on = true
+            })
+          ]
+        : []),
+      face(side),
+      pose(6000, { body: 'sitHold', head: 'autoRead', tail: 'curl', held: [book(color, 'chest', { open: true })] }),
+      // getting heavy...
+      pose(3000, { body: 'sitHold', head: 'read', tail: 'curl', held: [book(color, 'chest', { open: true })] }, (c2, t) => {
+        c2.s.head = Math.floor(t / 600) % 2 ? 'sleep' : 'read'
+        c2.s.headDy = t > 1500 ? 1 : 0
+      }),
+      pose(3200, { body: 'sit', head: 'sleep', tail: 'curl', held: [] }, (c2, t) => {
+        c2.s.headDy = 2
+        if (t < 50) {
+          bookAt = c2.s.x + c2.s.face * 12
+          c2.s.props.push({ k: 'flatBook', x: bookAt - 9, y: c2.g.floorY - 6, w: 18, color })
+        }
+        c2.s.fx = t > 800 ? [{ k: 'glyph', s: 'z', x: c2.s.x + c2.s.face * 16, y: c2.s.y - 44 - (Math.floor(t / 700) % 2) * 2 }] : []
+      }),
+      // !
+      pose(700, { body: 'stand', head: 'wide', tail: 'up' }, (c2, t) => {
+        c2.s.dy = t < 200 ? -5 : 0
+        c2.s.fx = [mark(c2, '!', YELLOW)]
+      }),
+      pose(700, { body: 'stand', head: 'side' }),
+      pose(700, { body: 'stand', head: 'back' }),
+      pose(500, { body: 'crouch', head: 'read' }),
+      now((c2) => (c2.s.props = c2.s.props.filter((p) => p.k !== 'flatBook'))),
+      pose(4000, { body: 'sitHold', head: 'read', tail: 'curl', held: [book(color, 'chest', { open: true })] }, (c2, t) => {
+        // reading very attentively
+        c2.s.headDy = Math.floor(t / 900) % 2
+      }),
+      now((c2) => {
+        wipe(c2)
+        drop('lamp')(c2)
+      }),
+      pose(500, { body: 'stand', head: 'auto' })
+    ]
+  },
+
+  // wash a book in a tiny basin and shake its pages dry
   wash: (c) => {
     const color = pickOf(c.rng, SPINES)
-    const spot = floorSpot(c, c.s.x + between(c.rng, -30, 30), 14)
+    const spot = floorSpot(c, c.s.x + between(c.rng, -60, 60), 34)
     let bx = 0
     return [
       getDown(),
-      walk(spot.x, 9),
+      walk(spot.x, 24),
       face(spot.face),
       now((c2) => {
-        bx = c2.s.x + c2.s.face * 9
-        c2.s.props.push({ k: 'basin', x: bx - 6, y: c2.g.floorY })
+        bx = c2.s.x + c2.s.face * 24
+        c2.s.props.push({ k: 'basin', x: bx - 13, y: c2.g.floorY })
       }),
       pose(600, { body: 'crouch', head: 'auto', tail: 'auto', held: [book(color, '2')] }),
-      cycle(3200, 300, [{ headDy: 0 }, { headDy: 1 }], { body: 'crouch', head: 'read', held: [book(color, '2')] }, (c2, t) => {
+      cycle(3200, 300, [{ headDy: 0, dy: 0 }, { headDy: 1, dy: 1 }], { body: 'crouch', head: 'read', held: [book(color, '2')] }, (c2, t) => {
         const n = Math.floor(t / 300)
-        c2.s.fx = [{ k: 'drops', x: bx, y: c2.g.floorY - 6, n }]
+        c2.s.fx = [{ k: 'drops', x: bx, y: c2.g.floorY - 12, n }]
         const h = c2.s.held[0]
         if (h) h.flip = n % 2 === 1
       }),
       pose(500, { body: 'stand', head: 'auto', held: [book(color, '2')] }),
-      cycle(2800, 200, [{ body: 'front' }, { body: 'reach' }], { head: 'shut', held: [book(color, '2', { open: true })] }, (c2, t) => {
+      cycle(2800, 200, [{ body: 'front' }, { body: 'point' }], { head: 'squint', held: [book(color, '2', { open: true })] }, (c2, t) => {
         const n = Math.floor(t / 200)
         const h = c2.s.held[0]
         if (h) h.open = n % 2 === 0
-        c2.s.fx = [{ k: 'drops', x: c2.s.x + c2.s.face * 7, y: c2.s.y - 14, n: n + 20 }]
+        c2.s.dx = n % 2 ? 1 : -1
+        c2.s.fx = [{ k: 'drops', x: c2.s.x + c2.s.face * 22, y: c2.s.y - 24, n: n + 20 }]
       }),
-      pose(1100, { body: 'carry', head: 'shut', held: [book(color, 'chest')] }, (c2, t) => {
-        c2.s.fx = [{ k: 'sparkle', x: c2.s.x + 3, y: c2.s.y - 12, n: Math.floor(t / 180) }]
+      pose(1100, { body: 'armsUp', head: 'happy', held: [book(color, 'chest')] }, (c2, t) => {
+        c2.s.fx = [sparkleAt(c2.s.x + 8, c2.s.y - 58, t)]
       }),
       pose(500, { body: 'crouch', head: 'auto', held: [] }),
-      now((c2) => (c2.s.props = c2.s.props.filter((p) => p.k !== 'basin'))),
+      now(drop('basin')),
       pose(500, { body: 'stand', head: 'auto' })
     ]
   },
 
   // stack books into a wobbly tower that slowly tips: it catches it, or it's a soft tumble
   tower: (c) => {
-    const spot = floorSpot(c, c.s.x + between(c.rng, -30, 30), 12)
+    const spot = floorSpot(c, c.s.x + between(c.rng, -60, 60), 30)
     const colors = Array.from({ length: 7 }, () => pickOf(c.rng, SPINES))
     const caught = c.rng() < 0.5
     let tx = 0
     const tower = (c2: Ctx): Prop | undefined => c2.s.props.find((p) => p.k === 'tower')
     const add = (i: number): Step[] => [
       pose(500, { body: 'carry', head: 'auto', held: [book(colors[i], 'chest')] }),
-      pose(450, { body: i > 3 ? 'reach' : 'front', head: 'side', held: [] }),
+      pose(450, { body: i > 3 ? 'reach' : 'front', head: i > 3 ? 'up' : 'side', held: [] }),
       now((c2) => {
         const tw = tower(c2)
         if (tw) tw.colors = colors.slice(0, i + 1)
@@ -434,38 +570,38 @@ export const BITS: Record<BitName, Plan> = {
     ]
     return [
       getDown(),
-      walk(spot.x, 9),
+      walk(spot.x, 24),
       face(spot.face),
       now((c2) => {
-        tx = c2.s.x + c2.s.face * 12
+        tx = c2.s.x + c2.s.face * 28
         c2.s.props.push({ k: 'tower', x: tx, y: c2.g.floorY, colors: [], lean: 0 })
       }),
       ...[0, 1, 2, 3, 4, 5, 6].flatMap(add),
       pose(900, { body: 'stand', head: 'shut' }),
       // it wobbles...
-      pose(2600, { body: 'stand', head: 'side' }, (c2, t) => {
+      pose(2600, { body: 'stand', head: 'up' }, (c2, t) => {
         const tw = tower(c2)
-        if (tw) tw.lean = Math.floor(t / 300) % 2 ? 1 : -1
-        c2.s.head = t > 1300 ? 'squint' : 'side'
-        c2.s.fx = t > 1300 ? [mark(c2, '!', '#ffec27')] : []
+        if (tw) tw.lean = Math.floor(t / 300) % 2 ? 2 : -2
+        c2.s.head = t > 1300 ? 'wide' : 'up'
+        c2.s.fx = t > 1300 ? [mark(c2, '!', YELLOW)] : []
       }),
       // ...and tips
       pose(700, { body: 'stand', head: 'squint' }, (c2, _t, u) => {
         const tw = tower(c2)
-        if (tw) tw.lean = Math.round(c2.s.face * (1 + u * 3))
+        if (tw) tw.lean = Math.round(c2.s.face * (2 + u * 6))
       }),
       ...(caught
         ? [
             pose(1800, { body: 'armsUp', head: 'squint' }, (c2, t) => {
-              c2.s.x = clampX(c2.g, tx - c2.s.face * 6)
+              c2.s.x = clampX(c2.g, tx - c2.s.face * 12)
               const tw = tower(c2)
-              if (tw) tw.lean = t < 600 ? c2.s.face * 2 : 0
-              c2.s.head = t < 600 ? 'squint' : 'shut'
-              c2.s.fx = t > 600 ? [{ k: 'sparkle', x: tx, y: c2.g.floorY - 14, n: Math.floor(t / 180) }] : []
+              if (tw) tw.lean = t < 600 ? c2.s.face * 4 : 0
+              c2.s.head = t < 600 ? 'squint' : 'happy'
+              c2.s.fx = t > 600 ? [sparkleAt(tx, c2.g.floorY - 46, t)] : []
             }),
-            pose(900, { body: 'front', head: 'blink' }),
+            pose(900, { body: 'stand', head: 'blink' }),
             ...[6, 5, 4, 3, 2, 1, 0].flatMap((i) => [
-              now((c2) => {
+              now((c2: Ctx) => {
                 const tw = tower(c2)
                 if (tw) tw.colors = colors.slice(0, i)
               }),
@@ -474,21 +610,21 @@ export const BITS: Record<BitName, Plan> = {
             ])
           ]
         : [
-            now((c2) => {
+            now((c2: Ctx) => {
               const tw = tower(c2)
               if (tw) {
                 tw.k = 'tumble'
                 tw.face = c2.s.face
               }
             }),
-            pose(1600, { body: 'stand', head: 'shut' }, (c2, t) => {
-              c2.s.fx = t < 500 ? [{ k: 'dust', x: tx + c2.s.face * 4, y: c2.g.floorY - 3, n: 30 + Math.floor(t / 160) }] : []
-              c2.s.dy = t > 200 && t < 350 ? -1 : 0
+            pose(1600, { body: 'stand', head: 'squint' }, (c2, t) => {
+              c2.s.fx = t < 500 ? [{ k: 'dust', x: tx + c2.s.face * 12, y: c2.g.floorY - 4, n: 30 + Math.floor(t / 160) }] : []
+              c2.s.dy = t > 200 && t < 350 ? -3 : 0
             }),
-            pose(900, { body: 'shrug', head: 'blink' }),
+            pose(1100, { body: 'shrug', head: 'blink' }),
             ...[0, 1, 2, 3, 4, 5, 6].flatMap((i) => [
               pose(400, { body: 'crouch', head: 'read' }),
-              now((c2) => {
+              now((c2: Ctx) => {
                 const tw = c2.s.props.find((p) => p.k === 'tumble')
                 if (tw) tw.n = i + 1
               }),
@@ -503,69 +639,111 @@ export const BITS: Record<BitName, Plan> = {
   // peek out of the New arrivals cart, then pretend it wasn't there
   peek: (c) => {
     const cart = c.g.cart
-    if (!cart || cart.w < 8) return null
+    if (!cart || cart.w < 30 || cart.h < 20) return null
     const cx = clampX(c.g, cart.x + cart.w / 2)
-    const rim = cart.y + 1
-    const at = (above: number): number => rim + 17 - above // feet y so `above` rows show over the rim
+    const rim = cart.y + 2
+    const at = (above: number): number => rim + TALL - above // feet y so `above` rows show over the rim
     return [
       getDown(),
-      walk(cx + (c.s.x < cx ? -14 : 14), 10),
-      hop(cx, rim, 6),
+      walk(cx + (c.s.x < cx ? -40 : 40), 30),
+      hop(cx, rim, 14),
       now((c2) => (c2.s.clip = rim)),
       pose(400, { body: 'stand', head: 'auto' }, (c2, _t, u) => (c2.s.y = Math.round(lerp(rim, at(0), u)))),
       pose(1800, { body: 'stand', head: 'blink' }, (c2) => (c2.s.y = at(0))),
-      pose(700, { body: 'stand', head: 'auto' }, (c2, _t, u) => (c2.s.y = Math.round(lerp(at(0), at(3), u)))),
-      pose(500, { body: 'stand', head: 'twitch' }),
-      pose(500, { body: 'stand', head: 'auto' }, (c2, _t, u) => (c2.s.y = Math.round(lerp(at(3), at(7), u)))),
+      // ears first...
+      pose(700, { body: 'stand', head: 'twitch' }, (c2, _t, u) => (c2.s.y = Math.round(lerp(at(0), at(8), u)))),
+      pose(500, { body: 'stand', head: 'auto' }),
+      // ...then the glasses
+      pose(500, { body: 'stand', head: 'auto' }, (c2, _t, u) => (c2.s.y = Math.round(lerp(at(8), at(20), u)))),
       pose(1100, { body: 'stand', head: 'side' }),
-      face((c2) => (c2.s.face === 1 ? -1 : 1)),
+      turn(),
       pose(1100, { body: 'stand', head: 'side' }),
       pose(400, { body: 'stand', head: 'blink' }),
-      pose(300, { body: 'stand', head: 'auto' }, (c2, _t, u) => (c2.s.y = Math.round(lerp(at(7), at(0), u)))),
+      pose(300, { body: 'stand', head: 'auto' }, (c2, _t, u) => (c2.s.y = Math.round(lerp(at(20), at(0), u)))),
       pose(1300, { body: 'stand', head: 'auto' }),
       getDown(),
       // nothing to see here
-      pose(2600, { body: 'stand', head: 'back', tail: 'auto' }, (c2, t) => {
-        c2.s.fx = [{ k: 'glyph', s: '♪', x: c2.s.x - c2.s.face * 6, y: c2.s.y - 22 - (Math.floor(t / 400) % 2), color: '#fff1e8' }]
+      pose(2600, { body: 'rear', head: 'rear', tail: 'rear' }, (c2, t) => {
+        c2.s.tail = Math.floor(t / 450) % 2 ? 'rear2' : 'rear'
+        c2.s.fx = [{ k: 'glyph', s: '♪', x: c2.s.x + 10, y: c2.s.y - TALL - 12 - (Math.floor(t / 400) % 2) * 2, color: CREAM }]
       }),
       pose(900, { body: 'stand', head: 'auto' })
     ]
   },
 
+  // push the cart (it won't budge), then ride it anyway, in its head
+  ride: (c) => {
+    const g = c.g
+    const cart = g.cart
+    if (!cart || cart.w < 30 || cart.h < 20) return null
+    const right = cart.x + cart.w + HALF + 6 <= g.width - HALF
+    const px = right ? cart.x + cart.w + 12 : cart.x - 12
+    const cx = clampX(g, cart.x + cart.w / 2)
+    const rim = cart.y + 2
+    return [
+      getDown(),
+      walk(px, 30),
+      face(right ? -1 : 1),
+      pose(2200, { body: 'push', head: 'squint', tail: 'out' }, (c2, t) => {
+        c2.s.dy = Math.floor(t / 160) % 2 ? -1 : 0
+        c2.s.dx = Math.floor(t / 160) % 2 ? 1 : 0
+        c2.s.fx = [{ k: 'dust', x: c2.s.x - c2.s.face * 10, y: g.floorY - 2, n: 40 + Math.floor(t / 180) }]
+      }),
+      pose(1000, { body: 'shrug', head: 'blink', tail: 'auto' }, (c2) => (c2.s.fx = [mark(c2, '?')])),
+      hop(cx, rim, 14),
+      now((c2) => {
+        c2.s.clip = rim
+        c2.s.y = rim + 22
+      }),
+      face(right ? 1 : -1),
+      // wheee
+      pose(3400, { body: 'ride', head: 'happy', tail: 'out' }, (c2, t) => {
+        c2.s.dy = Math.floor(t / 140) % 3 === 0 ? -1 : 0
+        c2.s.fx = [
+          { k: 'wind', x: c2.s.x - c2.s.face * 26, y: c2.s.y - 44, n: Math.floor(t / 150) % 2, s: c2.s.face === 1 ? 'r' : 'l' },
+          { k: 'glyph', s: '♪', x: c2.s.x + c2.s.face * 18, y: c2.s.y - TALL - 10 - (Math.floor(t / 300) % 2) * 3, color: CREAM }
+        ]
+      }),
+      pose(1000, { body: 'stand', head: 'dizzy', tail: 'auto' }, (c2, t) => (c2.s.fx = [{ k: 'stars', x: c2.s.x, y: c2.s.y - TALL + 2, n: Math.floor(t / 150) }])),
+      getDown(),
+      pose(800, { body: 'stand', head: 'shut' })
+    ]
+  },
+
   // stamp an index card with great ceremony
   stamp: (c) => {
-    const spot = floorSpot(c, c.s.x + between(c.rng, -20, 20), 8)
+    const spot = floorSpot(c, c.s.x + between(c.rng, -40, 40), 22)
     let cx = 0
     const card = (c2: Ctx): Prop | undefined => c2.s.props.find((p) => p.k === 'card')
     return [
       getDown(),
-      walk(spot.x, 9),
+      walk(spot.x, 24),
       face(spot.face),
       pose(600, { body: 'crouch', head: 'auto', tail: 'auto' }),
       now((c2) => {
-        cx = c2.s.x + c2.s.face * 7
-        c2.s.props.push({ k: 'card', x: cx - 3, y: c2.g.floorY - 1, on: false })
+        cx = c2.s.x + c2.s.face * 18
+        c2.s.props.push({ k: 'card', x: cx - 7, y: c2.g.floorY, on: false })
       }),
       pose(500, { body: 'stand', head: 'auto', held: [{ k: 'stamp', at: '2' }] }),
       // raised high...
       pose(1600, { body: 'reach', head: 'shut', held: [{ k: 'stamp', at: '2' }] }, (c2, t) => {
-        c2.s.fx = [{ k: 'sparkle', x: c2.s.x + c2.s.face * 5, y: c2.s.y - 18, n: Math.floor(t / 200) }]
+        c2.s.fx = [sparkleAt(c2.s.x + c2.s.face * 14, c2.s.y - 60, t, 200)]
         c2.s.dy = t > 900 && Math.floor(t / 120) % 2 ? -1 : 0
       }),
       pose(500, { body: 'reach', head: 'squint', held: [{ k: 'stamp', at: '2' }] }),
       // ...THUNK
-      pose(700, { body: 'crouch', head: 'shut', held: [{ k: 'stamp', at: '2' }] }, (c2, t) => {
+      pose(700, { body: 'crouch', head: 'squint', held: [{ k: 'stamp', at: '2' }] }, (c2, t) => {
         const cd = card(c2)
         if (cd) cd.on = true
-        c2.s.fx = t < 350 ? [{ k: 'lines', x: cx, y: c2.g.floorY - 2 }] : []
+        c2.s.fx = t < 350 ? [{ k: 'lines', x: cx, y: c2.g.floorY - 4 }] : []
         c2.s.dx = t < 120 ? 1 : 0
       }),
       pose(400, { body: 'stand', head: 'auto', held: [{ k: 'stamp', at: '2' }] }),
-      now((c2) => (c2.s.props = c2.s.props.filter((p) => p.k !== 'card'))),
-      pose(1700, { body: 'armsUp', head: 'shut', held: [{ k: 'card', at: 'chest', stamped: true }] }, (c2, t) => {
-        c2.s.fx = [{ k: 'sparkle', x: c2.s.x, y: c2.s.y - 23, n: Math.floor(t / 180) }]
+      now(drop('card')),
+      pose(1700, { body: 'armsUp', head: 'happy', held: [{ k: 'card', at: 'chest', stamped: true }] }, (c2, t) => {
+        c2.s.fx = [sparkleAt(c2.s.x, c2.s.y - 64, t)]
       }),
-      pose(800, { body: 'stand', head: 'auto', held: [] }, (c2, t) => (c2.s.headDy = Math.floor(t / 250) % 2))
+      pose(800, { body: 'stand', head: 'shut', held: [] }, (c2, t) => (c2.s.headDy = Math.floor(t / 250) % 2))
     ]
   },
 
@@ -574,86 +752,324 @@ export const BITS: Record<BitName, Plan> = {
     if (!c.night) return null
     return [
       getDown(),
-      walk((c2) => clampX(c2.g, c2.rugX + between(c2.rng, -20, 20)), 9),
+      walk((c2) => clampX(c2.g, c2.rugX + between(c2.rng, -40, 40)), 24),
       face(1),
       pose(700, { body: 'carry', head: 'auto', tail: 'auto', held: [{ k: 'flashlight', at: 'chest' }] }),
       pose(3200, { body: 'carry', head: 'spooky', held: [{ k: 'flashlight', at: 'chest', open: true }] }, (c2, t) => {
         c2.s.dx = Math.floor(t / 500) % 4 === 1 ? 1 : Math.floor(t / 500) % 4 === 3 ? -1 : 0
-        c2.s.fx = [{ k: 'glow', x: c2.s.x, y: c2.s.y - 9 }]
+        c2.s.fx = [{ k: 'glow', x: c2.s.x, y: c2.s.y - 26 }]
       }),
-      pose(1400, { body: 'carry', head: 'shut', held: [{ k: 'flashlight', at: 'chest', open: true }] }, (c2, t) => {
-        c2.s.dy = Math.floor(t / 150) % 2 ? -1 : 0
-        c2.s.fx = [{ k: 'glow', x: c2.s.x, y: c2.s.y - 9 }]
+      pose(1400, { body: 'carry', head: 'happy', held: [{ k: 'flashlight', at: 'chest', open: true }] }, (c2, t) => {
+        c2.s.dy = Math.floor(t / 150) % 2 ? -2 : 0
+        c2.s.fx = [{ k: 'glow', x: c2.s.x, y: c2.s.y - 26 }]
+      }),
+      // and a look round the dark with it
+      pose(2400, { body: 'point', head: 'side', held: [{ k: 'flashlight', at: '2', open: true }] }, (c2, t) => {
+        c2.s.fx = [{ k: 'beam', x: c2.s.x + c2.s.face * 22, y: c2.s.y - 34, s: c2.s.face === 1 ? 'r' : 'l' }]
+        if (t > 1200 && c2.s.face === 1) c2.s.face = -1
       }),
       pose(600, { body: 'stand', head: 'auto', held: [] })
+    ]
+  },
+
+  // sweep the runner, then sweep the dust under it
+  sweep: (c) => {
+    const g = c.g
+    const rug = extrasOf(g).rug
+    const x0 = clampX(g, rug ? Math.max(rug.x0 + 30, c.s.x - 60) : c.s.x - 50)
+    const dir: 1 | -1 = x0 + 120 < g.width - HALF ? 1 : -1
+    const x1 = clampX(g, x0 + dir * 110)
+    return [
+      getDown(),
+      walk(x0, 30),
+      face(dir),
+      {
+        enter: (c2) => {
+          c2.s.held = [{ k: 'broom', at: 'chest' }]
+          c2.s.head = 'squint'
+          c2.s.tail = 'auto'
+        },
+        ms: () => (Math.abs(x1 - x0) / 18) * 1000,
+        at: (c2, t, u) => {
+          c2.s.x = Math.round(lerp(x0, x1, u))
+          const k = Math.floor(t / 260) % 2
+          c2.s.body = k ? 'sweep2' : 'sweep1'
+          c2.s.dy = k ? -1 : 0
+          c2.s.fx = [{ k: 'dust', x: c2.s.x + dir * 24, y: g.floorY - 2, n: Math.floor(t / 260) % 4 }]
+        }
+      },
+      // a neat little pile
+      pose(900, { body: 'stand', head: 'auto', held: [{ k: 'broom', at: 'chest' }] }, (c2) => {
+        c2.s.fx = [{ k: 'dust', x: c2.s.x + dir * 24, y: g.floorY - 2, n: 3 }]
+      }),
+      pose(900, { body: 'stand', head: 'side', held: [{ k: 'broom', at: 'chest' }] }),
+      turn(),
+      pose(700, { body: 'stand', head: 'side', held: [{ k: 'broom', at: 'chest' }] }),
+      turn(),
+      // under the rug it goes
+      pose(700, { body: 'crouch', head: 'auto', held: [], rugLift: true }),
+      cycle(1600, 200, [{ body: 'sweep1' }, { body: 'sweep2' }], { head: 'squint', held: [{ k: 'broom', at: 'chest' }], rugLift: true }, (c2, t) => {
+        c2.s.fx = t < 1200 ? [{ k: 'dust', x: c2.s.x + dir * 20, y: g.floorY - 2, n: Math.max(0, 3 - Math.floor(t / 400)) }] : []
+      }),
+      pose(500, { body: 'crouch', head: 'auto', held: [], rugLift: false }),
+      // pat pat
+      cycle(900, 220, [{ body: 'crouch', dy: 0 }, { body: 'crouch', dy: 1 }], { head: 'shut' }),
+      pose(1100, { body: 'stand', head: 'back' }, (c2) => (c2.s.fx = [{ k: 'glyph', s: '♪', x: c2.s.x - c2.s.face * 10, y: c2.s.y - TALL - 10, color: CREAM }])),
+      pose(400, { body: 'stand', head: 'auto' })
+    ]
+  },
+
+  // a ruck in the runner: stamp it flat, and it pops up further along, twice, until it sits on it
+  ruck: (c) => {
+    const g = c.g
+    const start = clampX(g, c.s.x + (c.s.x < g.width / 2 ? 50 : -50))
+    const dir: 1 | -1 = start > c.s.x ? 1 : -1
+    const spots = [0, 1, 2].map((i) => clampX(g, start + dir * i * 46))
+    const hump = (c2: Ctx): Prop | undefined => c2.s.props.find((p) => p.k === 'hump')
+    const chase = (i: number): Step[] => [
+      now((c2) => {
+        c2.s.props = c2.s.props.filter((p) => p.k !== 'hump')
+        c2.s.props.push({ k: 'hump', x: spots[i] - 12, y: g.floorY, w: 24, n: 0 })
+      }),
+      pose(500, { body: 'stand', head: i ? 'wide' : 'side' }, (c2, _t, u) => {
+        const h = hump(c2)
+        if (h) h.n = Math.round(u * 7)
+        c2.s.fx = i ? [mark(c2, '!', YELLOW)] : []
+      }),
+      walk(spots[i] - dir * 14, i ? HURRY : WALK),
+      face(dir),
+      // stamp stamp
+      cycle(1200, 200, [{ body: 'walk1', dy: -3 }, { body: 'stand', dy: 0 }], { head: 'squint', tail: 'up' }, (c2, t) => {
+        const h = hump(c2)
+        if (h) h.n = Math.max(0, 7 - Math.floor(t / 170))
+        c2.s.fx = Math.floor(t / 200) % 2 ? [{ k: 'lines', x: spots[i], y: g.floorY }] : []
+      }),
+      pose(600, { body: 'stand', head: 'shut' }, (c2) => {
+        const h = hump(c2)
+        if (h) h.n = 0
+        c2.s.fx = []
+      })
+    ]
+    return [
+      getDown(),
+      ...chase(0),
+      ...chase(1),
+      ...chase(2),
+      // it'll stay down if you sit on it
+      now((c2) => {
+        const h = hump(c2)
+        if (h) h.n = 6
+      }),
+      walk(spots[2], WALK),
+      pose(4500, { body: 'sit', head: 'shut', tail: 'curl' }, (c2) => {
+        const h = hump(c2)
+        if (h) h.n = 0
+      }),
+      now(drop('hump')),
+      pose(500, { body: 'stand', head: 'auto' })
+    ]
+  },
+
+  // a little roll on the rug: curl up, roll along, sprawl and wriggle, get up dizzy
+  roll: (c) => {
+    const g = c.g
+    const dir: 1 | -1 = c.s.x < g.width / 2 ? 1 : -1
+    let x0 = 0
+    let x1 = 0
+    return [
+      getDown(),
+      pose(500, { body: 'crouch', head: 'shut', tail: 'auto' }),
+      {
+        enter: (c2) => {
+          x0 = c2.s.x
+          x1 = clampX(g, x0 + dir * 64)
+          c2.s.face = dir
+        },
+        ms: 1800,
+        at: (c2, t, u) => {
+          c2.s.x = Math.round(lerp(x0, x1, u))
+          const q = Math.floor(Math.abs(c2.s.x - x0) / 9)
+          const k = ((q % 4) + 4) % 4
+          c2.s.body = ['roll1', 'roll2', 'roll3', 'roll4'][dir === 1 ? k : 3 - k]
+          c2.s.fx = t > 1400 ? [{ k: 'dust', x: c2.s.x - dir * 14, y: g.floorY - 2, n: Math.floor(t / 200) % 4 }] : []
+        }
+      },
+      cycle(3200, 300, [{ body: 'sprawl1' }, { body: 'sprawl2' }], { head: 'happy', tail: 'none' }, (c2, t) => {
+        c2.s.fx = t > 1500 && t < 2600 ? [{ k: 'glyph', s: '♥', x: c2.s.x + 6, y: c2.s.y - 40, color: '#ff77a8' }] : []
+      }),
+      pose(1600, { body: 'stand', head: 'dizzy', tail: 'auto' }, (c2, t) => {
+        c2.s.dx = Math.floor(t / 300) % 2 ? 1 : -1
+        c2.s.fx = [{ k: 'stars', x: c2.s.x, y: c2.s.y - TALL + 2, n: Math.floor(t / 150) }]
+      }),
+      // shake it off
+      cycle(700, 100, [{ dx: -2 }, { dx: 2 }], { body: 'stand', head: 'squint', tail: 'sway' }),
+      pose(600, { body: 'stand', head: 'shut' })
+    ]
+  },
+
+  // peer down an aisle between the stacks, paw at its brow
+  peer: (c) => {
+    const g = c.g
+    const xs = aisles(g).filter((x) => c.clear(x - HALF, x + HALF, g.floorY))
+    if (!xs.length) return null
+    const x = xs.reduce((a, b) => (Math.abs(a - c.s.x) <= Math.abs(b - c.s.x) ? a : b))
+    const seen = c.rng() < 0.5
+    return [
+      getDown(),
+      walk(x, WALK),
+      pose(500, { body: 'rear', head: 'rear', tail: 'rear' }),
+      pose(2200, { body: 'rearPeer', head: 'rear', tail: 'rear' }, (c2, t) => (c2.s.tail = Math.floor(t / 500) % 2 ? 'rear2' : 'rear')),
+      pose(1600, { body: 'rearLean', head: 'rear', tail: 'rear2' }),
+      pose(900, { body: 'rearPeer', head: 'rear', tail: 'rear' }),
+      ...(seen
+        ? [
+            // something down there!
+            pose(700, { body: 'stand', head: 'wide', tail: 'up' }, (c2: Ctx, t: number) => {
+              c2.s.dy = t < 200 ? -4 : 0
+              c2.s.fx = [mark(c2, '!', YELLOW)]
+            }),
+            pose(500, { body: 'rear', head: 'rear', tail: 'rear' }),
+            pose(900, { body: 'stand', head: 'back' }),
+            pose(800, { body: 'shrug', head: 'blink' })
+          ]
+        : [pose(900, { body: 'stand', head: 'blink' }), pose(1000, { body: 'shrug', head: 'shut' }, (c2: Ctx) => (c2.s.fx = [mark(c2, '?')]))]),
+      pose(400, { body: 'stand', head: 'auto' })
+    ]
+  },
+
+  // sort the new arrivals into crates: read, toss, miss, bonk
+  sort: (c) => {
+    const g = c.g
+    const ex = extrasOf(g)
+    const table = ex.table ?? (g.planks.length ? g.planks.reduce((a, b) => (b.x1 - b.x0 > a.x1 - a.x0 ? b : a)) : null)
+    const tableBox: Box | null = table ? ('w' in table ? table : { x: table.x0, y: table.y, w: table.x1 - table.x0, h: Math.max(1, g.floorY - table.y) }) : null
+    if (!tableBox || g.floorY - tableBox.y > REACH_UP + 6) return null
+    const tside: 1 | -1 = tableBox.x + tableBox.w + 40 < g.width - HALF ? 1 : -1
+    const sx = clampX(g, tside === 1 ? tableBox.x + tableBox.w + 18 : tableBox.x - 18)
+    const crates = (ex.crates ?? []).filter((k) => k.y + k.h <= g.floorY + 4)
+    const own = !crates.length
+    const targets: Box[] = own
+      ? [0, 1].map((i) => ({ x: clampX(g, sx + tside * (36 + i * 40)) - 15, y: g.floorY - 20, w: 30, h: 20 }))
+      : crates.slice().sort((a, b) => Math.abs(a.x - sx) - Math.abs(b.x - sx)).slice(0, 2)
+    const colors = [0, 1, 2].map(() => pickOf(c.rng, SPINES))
+    const fly = (i: number, target: Box, bonk: boolean): Step => {
+      let from: [number, number] = [0, 0]
+      return {
+        ms: 600,
+        enter: (c2) => {
+          from = [c2.s.x + c2.s.face * 18, c2.s.y - 44]
+          c2.s.held = []
+          c2.s.props.push({ k: 'flatBook', x: from[0], y: from[1], w: 18, color: colors[i], n: i + 100 })
+        },
+        at: (c2, _t, u) => {
+          const b = c2.s.props.find((p) => p.n === i + 100)
+          if (!b) return
+          const to: [number, number] = bonk ? [c2.s.x - 9, c2.s.y - TALL - 4] : [target.x + target.w / 2 - 9, target.y - 4]
+          b.x = Math.round(lerp(from[0], to[0], u))
+          b.y = Math.round(lerp(from[1], to[1], u) - 40 * u * (1 - u))
+          if (u >= 1 && !bonk) c2.s.props = c2.s.props.filter((p) => p !== b)
+        }
+      }
+    }
+    const one = (i: number): Step[] => {
+      const target = targets[i % targets.length]
+      const bonk = i === 2
+      return [
+        face(tside === 1 ? -1 : 1),
+        pose(500, { body: 'reach', head: 'up', tail: 'auto' }),
+        pose(500, { body: 'carry', head: 'auto', held: [book(colors[i], 'chest')] }),
+        pose(1200, { body: 'carry', head: 'squint', held: [book(colors[i], 'chest')] }, (c2, t) => (c2.s.fx = t > 500 ? [mark(c2, '?')] : [])),
+        face(target.x > sx ? 1 : -1),
+        pose(400, { body: 'toss', head: 'shut', held: [book(colors[i], '2')] }),
+        fly(i, target, bonk),
+        ...(bonk
+          ? [
+              pose(1600, { body: 'stand', head: 'dizzy' }, (c2: Ctx, t: number) => {
+                c2.s.headDy = t < 200 ? 2 : 0
+                c2.s.fx = [{ k: 'stars', x: c2.s.x, y: headTop(c2) - 4, n: Math.floor(t / 150) }]
+              }),
+              now((c2: Ctx) => (c2.s.props = c2.s.props.filter((p) => p.n !== i + 100))),
+              walk(clampX(g, target.x + target.w / 2 - (target.x > sx ? 22 : -22)), WALK, { carry: true }),
+              face(target.x > sx ? 1 : -1),
+              pose(600, { body: 'front', head: 'shut', held: [book(colors[i], '2')] }),
+              pose(300, { body: 'stand', head: 'auto', held: [] }),
+              walk(sx, WALK)
+            ]
+          : [
+              pose(700, { body: 'stand', head: 'happy' }, (c2: Ctx, t: number) => {
+                c2.s.fx = [sparkleAt(target.x + target.w / 2, target.y - 6, t)]
+              })
+            ])
+      ]
+    }
+    return [
+      getDown(),
+      ...(own
+        ? [
+            walk(clampX(g, targets[0].x + 15 + tside * 30), WALK),
+            now((c2: Ctx) => targets.forEach((t) => c2.s.props.push({ k: 'crate', x: t.x, y: g.floorY, w: t.w, h: t.h }))),
+            pose(500, { body: 'stand', head: 'shut' })
+          ]
+        : []),
+      walk(sx, WALK),
+      ...one(0),
+      ...one(1),
+      ...one(2),
+      nod(),
+      now(drop('crate'))
     ]
   }
 }
 
 // ---------- reactions ----------
 
-/** It noticed: a little start, with a '!' over its head. */
-const notice = (): Step =>
-  pose(550, { body: 'stand', head: 'side', tail: 'auto' }, (c, t) => {
-    c.s.dy = t < 180 ? -2 : t < 260 ? -1 : 0
-    c.s.fx = [mark(c, '!', '#ffec27')]
-  })
-
 export const REACTIONS: Record<RaccoonEvent, Plan> = {
-  // wheel the cart in and hop in with the books
+  // rush to the cart and hop in with the books
   arrivals: (c) => {
     const cart = c.g.cart
     const color = pickOf(c.rng, SPINES)
     const color2 = pickOf(c.rng, SPINES)
-    if (!cart || cart.w < 8) {
-      return [getDown(), notice(), pose(1800, { body: 'armsUp', head: 'shut', held: [book(color, 'chest')] }, (c2, t) => (c2.s.fx = [{ k: 'sparkle', x: c2.s.x, y: c2.s.y - 23, n: Math.floor(t / 180) }]))]
+    if (!cart || cart.w < 30 || cart.h < 20) {
+      return [getDown(), notice(), pose(1800, { body: 'armsUp', head: 'happy', held: [book(color, 'chest')] }, (c2, t) => (c2.s.fx = [sparkleAt(c2.s.x, c2.s.y - 64, t)]))]
     }
     const cx = clampX(c.g, cart.x + cart.w / 2)
-    const left = cart.x - HALF - 1 >= HALF
-    const px = left ? cart.x - 6 : cart.x + cart.w + 6
-    const rim = cart.y + 1
+    const right = cart.x + cart.w + HALF + 4 <= c.g.width - HALF
+    const px = right ? cart.x + cart.w + 16 : cart.x - 16
+    const rim = cart.y + 2
     return [
       getDown(),
       notice(),
-      walk(px, 24),
-      face(left ? 1 : -1),
-      pose(1800, { body: 'push', head: 'squint', tail: 'auto' }, (c2, t) => {
-        c2.s.dy = Math.floor(t / 180) % 2 ? -1 : 0
-        c2.s.fx = [{ k: 'dust', x: left ? cart.x + cart.w + 1 : cart.x - 1, y: c2.g.floorY - 2, n: 40 + Math.floor(t / 180) }]
-      }),
-      hop(cx, rim, 7),
+      walk(px, HURRY),
+      face(right ? -1 : 1),
+      hop(cx, rim, 16),
       now((c2) => {
         c2.s.clip = rim
-        c2.s.y = rim + 5
+        c2.s.y = rim + 14
       }),
-      pose(1300, { body: 'armsUp', head: 'shut', held: [book(color, 'chest')] }, (c2, t) => {
-        c2.s.dy = t < 200 ? -2 : 0
-        c2.s.fx = [{ k: 'sparkle', x: c2.s.x, y: c2.s.y - 21, n: Math.floor(t / 180) }]
+      pose(1300, { body: 'armsUp', head: 'happy', held: [book(color, 'chest')] }, (c2, t) => {
+        c2.s.dy = t < 200 ? -4 : 0
+        c2.s.fx = [sparkleAt(c2.s.x, c2.s.y - 64, t)]
       }),
-      pose(500, { body: 'stand', head: 'auto', held: [] }, (c2) => (c2.s.y = rim + 17)),
-      pose(1300, { body: 'armsUp', head: 'side', held: [book(color2, 'chest')] }, (c2, t) => {
-        c2.s.y = rim + 5
-        c2.s.dy = t < 200 ? -2 : 0
-        c2.s.fx = [{ k: 'sparkle', x: c2.s.x + 4, y: c2.s.y - 21, n: Math.floor(t / 180) + 2 }]
+      pose(500, { body: 'stand', head: 'auto', held: [] }, (c2) => (c2.s.y = rim + 30)),
+      pose(1300, { body: 'hold2', head: 'side', held: [book(color2, '1'), book(color, '2')] }, (c2, t) => {
+        c2.s.y = rim + 14
+        c2.s.dy = t < 200 ? -4 : 0
+        c2.s.fx = [sparkleAt(c2.s.x + 10, c2.s.y - 62, t, 180)]
       }),
-      pose(900, { body: 'stand', head: 'auto', held: [] }, (c2) => (c2.s.y = rim + 6)),
+      pose(900, { body: 'stand', head: 'shut', held: [] }, (c2) => (c2.s.y = rim + 16)),
       getDown()
     ]
   },
 
   // nod approvingly
-  shelved: () => [
-    pose(1700, { body: 'stand', head: 'shut', tail: 'auto' }, (c, t) => {
-      c.s.headDy = Math.floor(t / 260) % 2
-    }),
-    pose(400, { body: 'stand', head: 'auto' })
-  ],
+  shelved: () => [nod(1700), pose(400, { body: 'stand', head: 'auto' })],
 
   // thumbs-up
   'shelf-full': () => [
-    pose(1900, { body: 'thumbs', head: 'shut', tail: 'auto' }, (c, t) => {
-      c.s.dy = t < 150 ? -1 : 0
-      c.s.fx = [{ k: 'sparkle', x: c.s.x + c.s.face * 7, y: c.s.y - 17, n: Math.floor(t / 180) }]
+    pose(1900, { body: 'thumbs', head: 'happy', tail: 'wag' }, (c, t) => {
+      c.s.dy = t < 150 ? -2 : 0
+      c.s.tail = Math.floor(t / 300) % 2 ? 'wag' : 'up'
+      c.s.fx = [sparkleAt(c.s.x + c.s.face * 18, c.s.y - 40, t)]
     }),
     pose(400, { body: 'stand', head: 'auto' })
   ],
@@ -664,32 +1080,33 @@ export const REACTIONS: Record<RaccoonEvent, Plan> = {
     const p = c.newPlank ?? (g.planks.length ? g.planks[g.planks.length - 1] : null)
     if (!p) return REACTIONS.shelved(c)
     const nearLeft = Math.abs(c.s.x - p.x0) < Math.abs(c.s.x - p.x1)
-    let ex = nearLeft ? p.x0 + 1 : p.x1 - 1
-    if (ex < HALF + PAW || ex > g.width - HALF - PAW) ex = nearLeft ? p.x1 - 1 : p.x0 + 1
+    let ex = nearLeft ? p.x0 + 2 : p.x1 - 2
+    if (ex < HALF + FWD || ex > g.width - HALF - FWD) ex = nearLeft ? p.x1 - 2 : p.x0 + 2
     const spot = reachSpot(c, ex, p.y, false)
     return [
       notice(),
-      goTo(spot.x, spot.y, 22),
+      goTo(spot.x, spot.y, HURRY),
       face(spot.face),
       cycle(2600, 320, [{ body: 'reach' }, { body: 'front' }], { head: 'squint', tail: 'auto', held: [{ k: 'hammer', at: '2' }] }, (c2, t) => {
         const down = Math.floor(t / 320) % 2 === 1
         c2.s.fx = down ? [{ k: 'lines', x: ex, y: p.y }] : []
       }),
-      pose(900, { body: 'front', head: 'shut', held: [] }, (c2, t) => (c2.s.fx = [{ k: 'sparkle', x: ex, y: p.y - 2, n: Math.floor(t / 180) }])),
+      pose(900, { body: 'front', head: 'happy', held: [] }, (c2, t) => (c2.s.fx = [sparkleAt(ex, p.y - 4, t)])),
       getDown()
     ]
   },
 
-  // hold up two books and squint
+  // hold up two books and squint from one to the other
   duplicate: (c) => {
     const color = pickOf(c.rng, SPINES)
     const two = (): Held[] => [book(color, '1'), book(color, '2')]
     return [
       getDown(),
-      pose(1100, { body: 'shrug', head: 'squint', tail: 'auto', held: two() }),
-      pose(700, { body: 'shrug', head: 'side', held: two() }),
-      pose(700, { body: 'shrug', head: 'back', held: two() }),
-      pose(1300, { body: 'shrug', head: 'squint', held: two() }, (c2) => (c2.s.fx = [mark(c2, '?', '#fff1e8', -2)])),
+      pose(1100, { body: 'hold2', head: 'squint', tail: 'auto', held: two() }),
+      pose(700, { body: 'hold2', head: 'side', held: two() }),
+      pose(700, { body: 'hold2', head: 'back', held: two() }),
+      pose(700, { body: 'hold2', head: 'side', held: two() }),
+      pose(1300, { body: 'shrug', head: 'squint', held: [] }, (c2) => (c2.s.fx = [mark(c2, '?', CREAM, -2)])),
       pose(400, { body: 'stand', head: 'auto', held: [] })
     ]
   },
@@ -700,108 +1117,184 @@ export const REACTIONS: Record<RaccoonEvent, Plan> = {
     return [
       getDown(),
       pose(500, { body: 'carry', head: 'auto', tail: 'auto', held: [book(color, 'chest')] }),
-      pose(700, { body: 'reach', head: 'squint', held: [book(color, '1'), { k: 'stamp', at: '2' }] }),
-      pose(2400, { body: 'front', head: 'shut', held: [book(color, '1', { stamped: true }), { k: 'stamp', at: '2' }] }, (c2, t) => {
+      pose(700, { body: 'wrist1', head: 'squint', held: [book(color, '1'), { k: 'stamp', at: '2' }] }),
+      pose(2400, { body: 'wrist2', head: 'shut', held: [book(color, '1', { stamped: true }), { k: 'stamp', at: '2' }] }, (c2, t) => {
         c2.s.dx = t < 100 ? c2.s.face : 0
-        const ok = c2.s.x - 18 >= 0 && c2.s.x + 18 <= c2.g.width
-        c2.s.fx = [{ k: 'text', s: 'WITHDRAWN', x: ok ? c2.s.x : clampX(c2.g, c2.s.x), y: c2.s.y - 26, color: RED }]
-        if (t < 300) c2.s.fx.push({ k: 'lines', x: c2.s.x + c2.s.face * 5, y: c2.s.y - 6 })
+        c2.s.fx = [{ k: 'text', s: 'WITHDRAWN', x: Math.round(Math.max(46, Math.min(c2.g.width - 46, c2.s.x))), y: c2.s.y - TALL - 24, color: RED }]
+        if (t < 300) c2.s.fx.push({ k: 'lines', x: c2.s.x + c2.s.face * 6, y: c2.s.y - 16 })
       }),
       cycle(1400, 220, [{ head: 'side' }, { head: 'back' }], { body: 'stand', held: [] }),
       pose(400, { body: 'stand', head: 'auto' })
     ]
   },
 
-  // chat with a little robot at the cart (two speech-bubble dots, no words)
+  // chat with a little robot (two speech bubbles with dots, no words)
   'agent-proposal': (c) => {
     const g = c.g
     const cart = g.cart
     let rx = 0
     return [
-      getDown(), notice(),
+      getDown(),
+      notice(),
       later((c2) => {
-        // the robot waits at the cart (or right here); the raccoon stands a little way off
-        rx = cart ? cart.x + Math.round(cart.w / 2) + 4 : c2.s.x + c2.s.face * 16
-        rx = Math.max(5, Math.min(g.width - 5, rx))
+        // the robot waits by the cart (or right here); the raccoon stands a little way off
+        rx = cart ? cart.x + cart.w + 14 : c2.s.x + c2.s.face * 40
+        rx = Math.max(12, Math.min(g.width - 12, rx))
         const side = c2.s.x <= rx ? -1 : 1
-        let x = rx + side * 16
-        if (x < HALF || x > g.width - HALF) x = rx - side * 16
-        if (!cart && Math.abs(x - c2.s.x) < 3) return []
-        return [walk(clampX(g, x), 22)]
+        let x = rx + side * 40
+        if (x < HALF || x > g.width - HALF) x = rx - side * 40
+        if (!cart && Math.abs(x - c2.s.x) < 6) return []
+        return [walk(clampX(g, x), HURRY)]
       }),
       now((c2) => {
-        rx = Math.max(4, Math.min(g.width - 4, rx))
+        rx = Math.max(10, Math.min(g.width - 10, rx))
         c2.s.face = rx > c2.s.x ? 1 : -1
         c2.s.props.push({ k: 'robot', x: rx, y: g.floorY, face: rx > c2.s.x ? -1 : 1, on: true })
       }),
-      pose(500, { body: 'stand', head: 'side', tail: 'auto' }, (c2, t) => (c2.s.fx = [{ k: 'sparkle', x: rx, y: g.floorY - 6, n: Math.floor(t / 120) }])),
+      pose(500, { body: 'stand', head: 'side', tail: 'auto' }, (c2, t) => (c2.s.fx = [sparkleAt(rx, g.floorY - 14, t, 120)])),
       ...[0, 1, 2].flatMap((i) => [
-        pose(1100, { body: i === 1 ? 'front' : 'stand', head: 'side' }, (c2, t) => {
-          c2.s.fx = [{ k: 'bubble', x: c2.s.x + c2.s.face * 2, y: c2.s.y - 25, n: Math.floor(t / 300) }]
+        pose(1100, { body: i === 1 ? 'point' : 'stand', head: 'side' }, (c2, t) => {
+          c2.s.fx = [{ k: 'bubble', x: c2.s.x + c2.s.face * 6, y: c2.s.y - TALL - 22, n: Math.floor(t / 300) }]
         }),
         pose(1100, { body: 'stand', head: i === 2 ? 'shut' : 'auto' }, (c2, t) => {
           const r = c2.s.props.find((p) => p.k === 'robot')
           if (r) r.n = Math.floor(t / 300)
-          c2.s.fx = [{ k: 'bubble', x: rx, y: g.floorY - 16, n: Math.floor(t / 300) }]
+          c2.s.fx = [{ k: 'bubble', x: rx, y: g.floorY - 48, n: Math.floor(t / 300) }]
         })
       ]),
-      pose(900, { body: 'stand', head: 'shut' }, (c2, t) => (c2.s.headDy = Math.floor(t / 250) % 2)),
-      pose(400, { body: 'stand', head: 'auto' }, (c2, t) => (c2.s.fx = [{ k: 'sparkle', x: rx, y: g.floorY - 6, n: Math.floor(t / 120) }])),
-      now((c2) => (c2.s.props = c2.s.props.filter((p) => p.k !== 'robot'))),
+      nod(),
+      pose(400, { body: 'wave1', head: 'happy' }, (c2, t) => (c2.s.fx = [sparkleAt(rx, g.floorY - 14, t, 120)])),
+      now(drop('robot')),
       pose(500, { body: 'stand', head: 'auto' })
     ]
   },
 
-  // walk to the sign that needs pushing, tap it, then tap its wrist
+  // walk to the sign (a project's stack end) that needs pushing, tap it, then tap its wrist
   unpushed: (c) => {
     const g = c.g
     const signs = g.signs.filter((s) => s.unpushed)
-    const wrist = [
-      later((c2) => [face(c2.s.face)]),
-      cycle(1800, 220, [{ body: 'wrist1' }, { body: 'wrist2' }], { head: 'side', tail: 'auto' }),
-      pose(500, { body: 'stand', head: 'auto' })
-    ]
+    const wrist = [cycle(1800, 220, [{ body: 'wrist1' }, { body: 'wrist2' }], { head: 'side', tail: 'auto' }), pose(500, { body: 'stand', head: 'auto' })]
     if (!signs.length) return [getDown(), ...wrist]
-    const sg = signs.reduce((a, b) => (Math.abs(a.x - c.s.x) <= Math.abs(b.x - c.s.x) ? a : b))
-    // stand beside the sign and tap its edge
-    const leftEdge = Math.abs(c.s.x - sg.x) <= Math.abs(c.s.x - (sg.x + sg.w)) && sg.x - 8 >= HALF
+    const sg = signs.reduce((a, b) => (Math.abs(a.x + a.w / 2 - c.s.x) <= Math.abs(b.x + b.w / 2 - c.s.x) ? a : b))
+    // stand beside the sign and tap its edge, as low on it as it can
+    const leftEdge = Math.abs(c.s.x - sg.x) <= Math.abs(c.s.x - (sg.x + sg.w)) && sg.x - FWD - HALF >= 0
     const tx = leftEdge ? sg.x - 1 : sg.x + sg.w
-    const ty = sg.y + sg.h / 2
+    const ty = Math.max(sg.y + 2, Math.min(sg.y + sg.h - 2, g.floorY - FWD))
     const spot = reachSpot(c, tx, ty, false)
     return [
       notice(),
-      goTo(spot.x, spot.y, 22),
+      goTo(spot.x, spot.y, HURRY),
       face(spot.face),
       cycle(1500, 250, [{ body: 'front' }, { body: 'stand' }], { head: 'side', tail: 'auto' }, (c2, t) => {
-        c2.s.fx = Math.floor(t / 250) % 2 === 0 ? [{ k: 'sparkle', x: Math.round(tx), y: Math.round(ty), n: Math.floor(t / 250) }] : []
+        c2.s.fx = Math.floor(t / 250) % 2 === 0 ? [sparkleAt(Math.round(tx), Math.round(ty), t, 250)] : []
       }),
+      turn(),
       ...wrist,
       getDown()
     ]
   },
 
   // shrug, and check under the rug
-  'search-empty': (c) => [
-    getDown(), notice(),
+  'search-empty': () => [
+    getDown(),
+    notice(),
     pose(1300, { body: 'shrug', head: 'blink', tail: 'auto' }, (c2) => (c2.s.fx = [mark(c2, '?')])),
-    walk((c2) => clampX(c2.g, c2.rugX - 1), 22),
+    walk((c2) => clampX(c2.g, c2.rugX - 1), HURRY),
     face(1),
     pose(400, { body: 'crouch', head: 'auto' }),
     pose(1700, { body: 'crouch', head: 'side', rugLift: true }),
     pose(400, { body: 'crouch', head: 'auto', rugLift: false }),
     pose(1100, { body: 'shrug', head: 'shut' }),
     pose(300, { body: 'stand', head: 'auto' })
-  ]
+  ],
+
+  // the scene changed: come in after you, through the door or from the left
+  scene: (c) => enter(c)
 }
 
+/** Coming into a scene: through the door in a room (open it a crack, peek, come through, close it
+ *  behind), from the left edge by the cart in the hall or a room without a door. */
+function enter(c: Ctx): Step[] {
+  const g = c.g
+  const d = g.door
+  const settle = (x: number): Step[] => [walk(clampX(g, x), WALK), pose(700, { body: 'stand', head: 'side' }), pose(500, { body: 'stand', head: 'auto' })]
+  if (!d) {
+    const target = clampX(g, Math.max(c.rugX, (g.cart ? g.cart.x + g.cart.w : 0) + 40))
+    return [
+      now((c2) => {
+        Object.assign(c2.s, { x: -HALF * 2, y: g.floorY, face: 1, off: true, clip: null, clipX: null, props: [], held: [] })
+      }),
+      walk(target, WALK, { free: true }),
+      now((c2) => (c2.s.off = false)),
+      pose(600, { body: 'stand', head: 'side' }),
+      turn(),
+      pose(600, { body: 'stand', head: 'side' }),
+      turn(),
+      pose(500, { body: 'wave1', head: 'happy' }),
+      pose(400, { body: 'stand', head: 'auto' })
+    ]
+  }
+  // the door: hinge on the side away from the room
+  const intoRoom: 1 | -1 = d.x + d.w / 2 < g.width / 2 ? 1 : -1
+  const hingeFace: 1 | -1 = intoRoom === 1 ? 1 : -1 // prop face: 1 hinge left, -1 hinge right
+  const inner: [number, number] = [d.x + 3, d.x + d.w - 4]
+  const sill = Math.min(g.floorY, d.y + d.h)
+  const cx = Math.round(d.x + d.w / 2)
+  const out = clampX(g, intoRoom === 1 ? d.x + d.w + 30 : d.x - 30)
+  const door = (c2: Ctx): Prop | undefined => c2.s.props.find((p) => p.k === 'door')
+  const opening = (n: number): [number, number] => {
+    const lw = Math.max(3, Math.round((d.w - 6) * (1 - n)))
+    return hingeFace === 1 ? [d.x + 3 + lw, inner[1]] : [inner[0], d.x + d.w - 4 - lw]
+  }
+  return [
+    now((c2) => {
+      Object.assign(c2.s, { x: cx, y: sill, face: intoRoom, off: false, clip: null, held: [], fx: [] })
+      c2.s.props = [{ k: 'door', x: d.x, y: d.y, w: d.w, h: d.h, n: 0, face: hingeFace }]
+      c2.s.clipX = opening(0)
+      c2.s.body = 'stand'
+      c2.s.head = 'side'
+    }),
+    // a crack...
+    pose(500, { body: 'stand', head: 'side' }, (c2, _t, u) => {
+      const dp = door(c2)
+      if (dp) dp.n = 0.5 * u
+      c2.s.clipX = opening(0.5 * u)
+      c2.s.x = cx + intoRoom * 6
+    }),
+    // ...a peek
+    pose(1300, { body: 'stand', head: 'side' }, (c2, t) => {
+      c2.s.head = t > 700 && t < 860 ? 'blink' : 'side'
+      c2.s.x = cx + intoRoom * 6
+    }),
+    pose(500, { body: 'stand', head: 'twitch' }),
+    // ...and in
+    pose(500, { body: 'push', head: 'auto', tail: 'auto' }, (c2, _t, u) => {
+      const dp = door(c2)
+      if (dp) dp.n = 0.5 + 0.5 * u
+      c2.s.clipX = u < 0.6 ? opening(0.5 + 0.5 * u) : null
+    }),
+    // in the doorway, then out into the room
+    pose(500, { body: 'stand', head: 'auto', clipX: null }),
+    walk(out, WALK, { free: true, y: g.floorY }),
+    // shut it behind
+    face(intoRoom === 1 ? -1 : 1),
+    pose(600, { body: 'front', head: 'auto' }, (c2, _t, u) => {
+      const dp = door(c2)
+      if (dp) dp.n = 1 - u
+    }),
+    now(drop('door')),
+    face(intoRoom),
+    ...settle(Math.max(out, c.rugX))
+  ]
+}
 
 // ---------- step aside, and the keys ----------
 
 /** Out of the way of the rectangle it must avoid. */
 export function aside(c: Ctx, avoid: { x: number; y: number; w: number; h: number }): Script {
   const g = c.g
-  const l = avoid.x - HALF - 2
-  const r = avoid.x + avoid.w + HALF + 2
+  const l = avoid.x - HALF - 3
+  const r = avoid.x + avoid.w + HALF + 3
   const cands = [l, r].filter((x) => x >= HALF && x <= g.width - HALF)
   const steps: Step[] = []
   if (c.s.y !== g.floorY || c.s.clip !== null) {
@@ -809,7 +1302,7 @@ export function aside(c: Ctx, avoid: { x: number; y: number; w: number; h: numbe
     const along = cands.filter((x) => x >= a && x <= b && c.s.clip === null && !ladderOf(c))
     if (along.length) {
       const x = along.reduce((p, q) => (Math.abs(p - c.s.x) <= Math.abs(q - c.s.x) ? p : q))
-      return { name: 'aside', kind: 'aside', steps: [walk(x, 18), pose(800, { body: 'stand', head: 'auto' })] }
+      return { name: 'aside', kind: 'aside', steps: [walk(x, HURRY), pose(800, { body: 'stand', head: 'auto' })] }
     }
     steps.push(getDown())
   }
@@ -817,7 +1310,7 @@ export function aside(c: Ctx, avoid: { x: number; y: number; w: number; h: numbe
     later((c2) => {
       if (!cands.length) return []
       const x = cands.reduce((p, q) => (Math.abs(p - c2.s.x) <= Math.abs(q - c2.s.x) ? p : q))
-      return [walk(x, 18)]
+      return [walk(x, HURRY)]
     }),
     pose(900, { body: 'stand', head: 'side' })
   )
@@ -829,18 +1322,17 @@ export function dropKeys(): Step[] {
   let kx = 0
   return [
     now((c) => {
-      kx = Math.max(2, Math.min(c.g.width - 3, c.s.x + c.s.face * 6))
+      kx = Math.max(8, Math.min(c.g.width - 8, c.s.x + c.s.face * 14))
       c.s.props.push({ k: 'keys', x: kx, y: c.g.floorY })
     }),
-    pose(900, { body: 'stand', head: 'auto', tail: 'auto' }, (c, t) => {
-      c.s.fx = [{ k: 'sparkle', x: kx, y: c.g.floorY - 3, n: Math.floor(t / 130) }]
-      if (t > 300) c.s.fx.push(mark(c, '!', '#ffec27'))
-      c.s.dy = t < 120 ? -1 : 0
+    pose(900, { body: 'stand', head: 'wide', tail: 'up', jingle: true }, (c, t) => {
+      c.s.fx = [sparkleAt(kx, c.g.floorY - 6, t, 130)]
+      if (t > 300) c.s.fx.push(mark(c, '!', YELLOW))
+      c.s.dy = t < 120 ? -3 : 0
     }),
-    pose(700, { body: 'crouch', head: 'read' }),
+    pose(700, { body: 'crouch', head: 'read', jingle: false }),
     now((c) => (c.s.props = c.s.props.filter((p) => p.k !== 'keys'))),
-    pose(700, { body: 'stand', head: 'shut' }, (c, t) => (c.s.fx = [{ k: 'sparkle', x: c.s.x + c.s.face * 6, y: c.s.y - 5, n: Math.floor(t / 150) }])),
-    pose(300, { body: 'stand', head: 'auto' })
+    pose(700, { body: 'stand', head: 'shut', jingle: true }, (c, t) => (c.s.fx = [sparkleAt(c.s.x + c.s.face * 8, c.s.y - 12, t, 150)])),
+    pose(300, { body: 'stand', head: 'auto', jingle: false })
   ]
 }
-

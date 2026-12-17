@@ -1,0 +1,447 @@
+// The hall: the library seen from its main aisle. You face the end panels of tall stacks, one per collection,
+// with aisles between them running back into the gloom; a bigger collection's stack runs further back. Each
+// group of stacks (Projects, Reading…) hangs its sign above; the New arrivals cart waits on the left; an
+// ornate red runner lies down the main aisle.
+import { Item, LibrarySnapshot } from '../../../shared/types'
+import { BookBox, drawFlatBook, FLAT_H, flatTexts, flatWidth } from './books'
+import { Bitmap } from './bitmap'
+import { brassCard, chains, signPlate } from './furniture'
+import { BLACK, gradient, NIGHT, pool } from './light'
+import { onCart, plural, stackGroups, StackSpec } from './order'
+import { hex, inkOn, mix, rgb, RGB, ShelfPalette, spineColor } from './palette'
+import * as P from './props'
+import { Box, DrawState, outline, seed } from './scene'
+import { artWidth, TextItem } from './text'
+
+export const PANEL_W = 66
+const GAP = 42
+const GROUP_GAP = 30
+const ROWS = 5 // shelves down a stack's side
+const DEPTH_PER_BOOK = 7
+const F = 64 // perspective: a stack's far end at depth z looks F/(F+z) as big
+
+export interface StackBox extends Box {
+  spec: StackSpec
+  index: number
+  depth: number
+  card: Box
+  look: number // chooses this stack end's carving, crown and wood, the same every time
+}
+
+/** The New arrivals truck: its box (SIZE.cart) and the tray surfaces the books lie on. */
+export interface CartFrame {
+  x: number
+  w: number
+  topTray: number
+  lowTray: number
+  ground: number
+  body: Box
+}
+
+export interface Gap {
+  x0: number
+  x1: number
+  left: StackBox | null
+  right: StackBox | null
+}
+
+export interface CartBox extends Box, CartFrame {
+  books: BookBox[]
+  more: number
+  count: number
+}
+
+export interface Hall {
+  kind: 'hall'
+  W: number
+  H: number
+  floorLine: number
+  floorY: number
+  top: number // top of the stack ends
+  eye: number
+  zBack: number
+  stacks: StackBox[]
+  gaps: Gap[]
+  signs: { box: Box; text: string; target: string | null }[]
+  cart: CartBox
+  rug: Box
+}
+
+export function layoutHall(snap: LibrarySnapshot | null, viewW: number, H: number, override?: { id: string; keys: string[] } | null): Hall {
+  const floorLine = H - 66
+  const panelH = Math.max(150, Math.min(220, floorLine - 70))
+  const top = floorLine - panelH
+  const eye = floorLine - Math.round(panelH * 0.6)
+
+  // ---------- The cart, far left ----------
+  const inbox = (snap?.items ?? []).filter(onCart).sort((a, b) => a.added.localeCompare(b.added))
+  const cx = 18
+  const cw = P.SIZE.cart.w
+  const ground = floorLine + 28
+  const body: Box = { x: cx, y: ground - P.SIZE.cart.h, w: cw, h: P.SIZE.cart.h }
+  const trays = P.cartShelves(body)
+  const frame: CartFrame = { x: cx, w: cw, topTray: trays[0].y, lowTray: trays[1].y, ground, body }
+  const books: BookBox[] = []
+  const put = (tray: { x0: number; x1: number; y: number }, max: number, from: number): number => {
+    let n = from
+    for (let k = 0; k < max && n < inbox.length; k++, n++) {
+      const it = inbox[inbox.length - 1 - n] // newest on top of the pile
+      const w = Math.min(flatWidth(it), tray.x1 - tray.x0 - 2)
+      const jig = ((n * 5) % 5) - 2
+      books.push({ item: it, x: tray.x0 + Math.floor((tray.x1 - tray.x0 - w) / 2) + jig, y: tray.y - (k + 1) * FLAT_H, w, h: FLAT_H })
+    }
+    return n
+  }
+  // Fill from the bottom of each pile up; the top tray holds more.
+  const nTop = put(trays[0], 5, 0)
+  const n = put(trays[1], 2, nTop)
+  const pileTop = Math.min(body.y, ...books.map((b) => b.y))
+  const cartBox: CartBox = { ...frame, y: pileTop, h: ground - pileTop, books, more: inbox.length - n, count: inbox.length }
+
+  // ---------- Stacks ----------
+  const groups = stackGroups(snap, override)
+  const stacks: StackBox[] = []
+  const gaps: Gap[] = []
+  const signs: Hall['signs'] = []
+  const cartSignW = Math.max(P.SIZE.hangingSign.w, artWidth(`New arrivals  ${inbox.length}`, 14, 650) + 22)
+  signs.push({ box: { x: cx + Math.floor((cw - cartSignW) / 2) + 4, y: Math.max(6, pileTop - 34 - P.SIZE.hangingSign.h), w: cartSignW, h: P.SIZE.hangingSign.h }, text: inbox.length ? `New arrivals · ${inbox.length}` : 'New arrivals', target: 'cart' })
+  let x = cx + cw + 14
+  let prev: StackBox | null = null
+  let maxDepth = 0
+  groups.forEach((g, gi) => {
+    const gapW = GAP + (gi > 0 ? GROUP_GAP : 0)
+    const first = stacks.length
+    for (const spec of g.stacks) {
+      const gx0 = x
+      x += stacks.length === first ? gapW : GAP
+      const depth = 34 + Math.ceil(spec.count / ROWS) * DEPTH_PER_BOOK
+      maxDepth = Math.max(maxDepth, depth)
+      const look = seed(String(spec.id ?? spec.name))
+      const s: StackBox = { x, y: top, w: PANEL_W, h: panelH, spec, index: stacks.length, depth, look, card: { x: x + 6, y: top + 13, w: PANEL_W - 12, h: 44 } }
+      gaps.push({ x0: gx0, x1: x, left: prev, right: s })
+      stacks.push(s)
+      prev = s
+      x += PANEL_W
+    }
+    const a = stacks[first]
+    const b = stacks[stacks.length - 1]
+    const span = b.x + b.w - a.x
+    const w = Math.max(P.SIZE.hangingSign.w, artWidth(g.row, 15, 650) + 26)
+    signs.push({ box: { x: a.x + Math.floor((span - w) / 2), y: Math.max(6, top - 18 - P.SIZE.hangingSign.h), w, h: P.SIZE.hangingSign.h }, text: g.row, target: null })
+  })
+  gaps.push({ x0: x, x1: x + GAP, left: prev, right: null })
+  x += GAP + 22
+  const W = Math.max(viewW, x)
+  const rug: Box = { x: 8, y: floorLine + 16, w: W - 16, h: 30 }
+  return { kind: 'hall', W, H, floorLine, floorY: floorLine + 38, top, eye, zBack: Math.max(160, maxDepth + 50), stacks, gaps, signs, cart: cartBox, rug }
+}
+
+// ---------- Drawing ----------
+
+/** The side of a stack seen down the aisle beside it, receding toward the aisle's vanishing point. */
+function sideFace(bm: Bitmap, h: Hall, s: StackBox, edge: number, vp: number, C: ShelfPalette, dim: boolean): void {
+  const deep = rgb(C.aisleDeep)
+  const sFar = F / (F + s.depth)
+  const dir = edge < vp ? 1 : -1
+  const rowH = (h.floorLine - h.top - 8) / ROWS
+  const perRow = Math.max(1, Math.ceil(s.spec.count / ROWS))
+  const wood = rgb(C.woodDark)
+  const plankC = rgb(C.wood)
+  const back = rgb(C.back)
+  const cache = new Map<number, RGB>()
+  const bookColor = (k: number, j: number): RGB | null => {
+    const it: Item | undefined = s.spec.items[k * perRow + j]
+    if (!it) return null
+    const key = k * 10000 + j
+    let c = cache.get(key)
+    if (!c) cache.set(key, (c = spineColor(it)))
+    return c
+  }
+  const countBased = !s.spec.items.length && s.spec.count > 0
+  let prevJ = -1
+  for (let i = 0; ; i++) {
+    const x = edge + dir * i + (dir < 0 ? -1 : 0)
+    const sc = (x + 0.5 - vp) / (edge - vp)
+    if (sc < sFar || sc > 1.0001 || x < 0 || x >= bm.w) break
+    const z = F * (1 / sc - 1)
+    const fog = Math.min(0.85, 0.18 + (0.7 * z) / h.zBack) + (dim ? 0.1 : 0)
+    const yt = Math.round(h.eye + (h.top + 6 - h.eye) * sc)
+    const yb = Math.round(h.eye + (h.floorLine - h.eye) * sc)
+    const j = Math.floor(z / DEPTH_PER_BOOK)
+    const seam = prevJ >= 0 && prevJ !== j
+    prevJ = j
+    for (let y = yt; y < yb; y++) {
+      const y0 = h.eye + (y + 0.5 - h.eye) / sc
+      const rel = y0 - h.top - 6
+      let c: RGB
+      if (rel < 3) c = wood
+      else if (y0 > h.floorLine - 8) c = wood // plinth
+      else {
+        const k = Math.floor(rel / rowH)
+        const f = (rel - k * rowH) / rowH
+        if (f > 0.9) c = plankC
+        else if (f < 0.2) c = back
+        else {
+          const bc = countBased ? (j < perRow ? spineColor({ key: `${s.spec.name}${k}-${j}` } as Item) : null) : bookColor(k, j)
+          c = bc ? (seam ? mix(bc, BLACK, 0.35) : bc) : back
+        }
+      }
+      bm.blend(x, y, 1, 1, c, 1)
+      bm.blend(x, y, 1, 1, deep, fog)
+    }
+  }
+  // The far end of the stack.
+  const xf = Math.round(vp + (edge - vp) * sFar) - (dir < 0 ? 1 : 0)
+  const yt = Math.round(h.eye + (h.top - h.eye) * sFar)
+  const yb = Math.round(h.eye + (h.floorLine - h.eye) * sFar)
+  bm.blend(xf, yt, 1, yb - yt, mix(rgb(C.wood), deep, 0.5), 1)
+}
+
+function aisle(bm: Bitmap, h: Hall, g: Gap, C: ShelfPalette, s: DrawState): void {
+  const vp = (g.x0 + g.x1) / 2
+  const half = (g.x1 - g.x0) / 2
+  const sBack = F / (F + h.zBack)
+  const back = rgb(C.back)
+  const deep = rgb(C.aisleDeep)
+  const dim = (st: StackBox | null): boolean => !!st && s.searching && !(s.hits.get(String(st.spec.id)) ?? 0)
+  // Beside the first and last stack there's no aisle: just the wall.
+  if (!g.left || !g.right) return
+  // The aisle's air: the inside of the stacks, darker toward the back.
+  for (let x = g.x0; x < g.x1; x++) {
+    const t = 1 - Math.abs(x + 0.5 - vp) / half
+    bm.blend(x, h.top, 1, h.floorLine - h.top, mix(back, deep, 0.35 + 0.55 * t), 1)
+  }
+  const ft = Math.round(h.eye + (h.top - h.eye) * sBack)
+  const fb = Math.round(h.eye + (h.floorLine - h.eye) * sBack)
+  // Floor running back between the stacks, narrowing.
+  const floor = rgb(C.floor)
+  for (let y = fb; y < h.floorLine; y++) {
+    const sc = (y + 0.5 - h.eye) / (h.floorLine - h.eye)
+    const t = Math.min(0.9, 0.25 + 0.75 * (1 - sc))
+    const w = Math.max(1, Math.round(half * sc))
+    bm.blend(Math.round(vp - w), y, w * 2, 1, mix(floor, deep, t), 1)
+  }
+  // The far wall, with a window letting in a little light.
+  const hw = Math.max(2, Math.round(half * sBack))
+  const wall = mix(rgb(C.bg), deep, 0.62)
+  bm.blend(Math.round(vp - hw), ft, hw * 2, fb - ft, wall, 1)
+  const ww = Math.max(2, Math.round(hw * 0.7))
+  const wy = ft + Math.round((fb - ft) * 0.18)
+  const wh = Math.max(3, Math.round((fb - ft) * 0.42))
+  const glow: RGB = s.night ? [58, 70, 120] : [236, 226, 196]
+  bm.blend(Math.round(vp - ww / 2), wy, ww, wh, mix(glow, deep, 0.3), 1)
+  pool(bm, vp, wy + wh / 2, hw * 3, wh * 1.2, glow, 0.12, 3)
+  if (g.left) sideFace(bm, h, g.left, g.x0, vp, C, dim(g.left))
+  if (g.right) sideFace(bm, h, g.right, g.x1, vp, C, dim(g.right))
+}
+
+/** Wood tones a shade apart, so neighbouring stacks don't look stamped from one mould. */
+function woodFor(C: ShelfPalette, look: number): { wood: string; top: string; dark: string } {
+  const t = [0, 0.07, -0.05, 0.12][look % 4]
+  const shift = (c: string): string => hex(t >= 0 ? mix(rgb(c), rgb(C.woodDark), t) : mix(rgb(c), rgb(C.woodTop), -t))
+  return { wood: shift(C.wood), top: shift(C.woodTop), dark: C.woodDark }
+}
+
+/** The carving on a stack end's lower panel: a diamond, an oval, a rosette or crossed ribs. */
+function carving(paint: (x: number, y: number, w: number, h: number, c: string) => void, kind: number, cx: number, cy: number, wd: { top: string; dark: string }): void {
+  const lo = wd.dark
+  const hi = wd.top
+  if (kind === 0) {
+    for (let k = 0; k < 7; k++) {
+      paint(cx - k, cy - 7 + k, 1, 1, lo)
+      paint(cx + k, cy - 7 + k, 1, 1, hi)
+      paint(cx - k, cy + 7 - k, 1, 1, lo)
+      paint(cx + k, cy + 7 - k, 1, 1, hi)
+    }
+  } else if (kind === 1) {
+    // An oval medallion.
+    for (let a = 0; a < 48; a++) {
+      const th = (a / 48) * Math.PI * 2
+      const px = Math.round(cx + Math.cos(th) * 7)
+      const py = Math.round(cy + Math.sin(th) * 10)
+      paint(px, py, 1, 1, Math.sin(th) + Math.cos(th) > 0 ? hi : lo)
+    }
+    paint(cx - 1, cy - 1, 3, 3, lo)
+    paint(cx, cy, 1, 1, hi)
+  } else if (kind === 2) {
+    // A rosette: four petals round a boss.
+    for (const [dx, dy] of [[0, -4], [4, 0], [0, 4], [-4, 0]]) {
+      paint(cx + dx - 1, cy + dy - 1, 3, 3, lo)
+      paint(cx + dx - 1, cy + dy - 1, 2, 1, hi)
+    }
+    paint(cx - 1, cy - 1, 3, 3, hi)
+    paint(cx, cy, 1, 1, lo)
+  } else {
+    // Two ribs with a bead between.
+    paint(cx - 9, cy - 5, 19, 1, lo)
+    paint(cx - 9, cy - 4, 19, 1, hi)
+    paint(cx - 9, cy + 4, 19, 1, lo)
+    paint(cx - 9, cy + 5, 19, 1, hi)
+    paint(cx - 1, cy - 1, 3, 3, lo)
+    paint(cx - 1, cy - 1, 2, 1, hi)
+  }
+}
+
+function endPanel(bm: Bitmap, st: StackBox, C: ShelfPalette, s: DrawState): TextItem[] {
+  const hits = s.hits.get(String(st.spec.id)) ?? 0
+  const dimmed = s.searching && !hits
+  const paint = dimmed ? bm.paintDim : bm.paint
+  const { x, y, w, h } = st
+  const wd = woodFor(C, st.look)
+  const crownKind = (st.look >>> 3) % 3 // flat, a raised centre, or a scrolled pediment
+  const carve = (st.look >>> 5) % 4
+  const twin = (st.look >>> 7) % 3 === 0 // two stacked panels instead of one
+  // Body.
+  paint(x, y + 6, w, h - 6, wd.wood)
+  paint(x, y + 6, 1, h - 6, wd.dark)
+  paint(x + 1, y + 6, 1, h - 6, wd.top)
+  paint(x + w - 2, y + 6, 2, h - 6, wd.dark)
+  // Crown.
+  paint(x - 3, y, w + 6, 1, wd.dark)
+  paint(x - 3, y + 1, w + 6, 1, wd.top)
+  paint(x - 3, y + 2, w + 6, 2, wd.wood)
+  paint(x - 2, y + 4, w + 4, 1, wd.dark)
+  paint(x - 1, y + 5, w + 2, 1, wd.top)
+  paint(x, y + 6, w, 1, wd.dark)
+  if (crownKind === 1) {
+    paint(x + 14, y - 3, w - 28, 1, wd.dark)
+    paint(x + 14, y - 2, w - 28, 2, wd.top)
+  } else if (crownKind === 2) {
+    const cx = x + Math.floor(w / 2)
+    for (let k = 0; k < 6; k++) {
+      paint(cx - 12 + k * 2, y - 1 - k, 24 - k * 4, 1, k === 5 ? wd.dark : wd.top)
+    }
+    paint(cx - 1, y - 8, 3, 2, C.brass)
+  }
+  // Shade toward the floor, a highlight where the lamp catches the top.
+  gradient(bm, x, w, y + h - 9, Math.round(h * 0.45), BLACK, dimmed ? 0.1 : 0.22, 4, false)
+  // The brass card holder.
+  const lit = s.target === `s${st.index}` || s.hover === `s${st.index}`
+  const card = brassCard(paint, { x: st.card.x, y: st.card.y, w: st.card.w, h: st.card.h }, C, lit ? C.brassLight : null)
+  // Raised, carved panels below.
+  const py = st.card.y + st.card.h + (st.spec.project ? 20 : 8)
+  const pb = y + h - 14
+  const px = x + 9
+  const pw = w - 18
+  const panel = (y0: number, y1: number): void => {
+    if (y1 - y0 <= 20) return
+    paint(px, y0, pw, y1 - y0, wd.dark)
+    paint(px + 1, y0 + 1, pw - 1, y1 - y0 - 1, wd.top)
+    paint(px + 1, y0 + 1, pw - 2, y1 - y0 - 2, wd.wood)
+    paint(px + 4, y0 + 4, pw - 8, y1 - y0 - 8, wd.dark)
+    paint(px + 5, y0 + 5, pw - 9, y1 - y0 - 9, wd.top)
+    paint(px + 5, y0 + 5, pw - 10, y1 - y0 - 10, wd.wood)
+    carving(paint, carve, px + Math.floor(pw / 2), y0 + Math.floor((y1 - y0) / 2), wd)
+  }
+  if (twin && pb - py > 70) {
+    const mid = py + Math.floor((pb - py) * 0.42)
+    panel(py, mid - 2)
+    panel(mid + 2, pb)
+  } else panel(py, pb)
+  // Plinth.
+  paint(x - 1, y + h - 8, w + 2, 1, wd.top)
+  paint(x - 1, y + h - 7, w + 2, 6, wd.dark)
+  paint(x - 1, y + h - 1, w + 2, 1, hex(mix(rgb(C.woodDark), BLACK, 0.3)))
+
+  const ink = '#2a1f14'
+  const alpha = dimmed ? 0.5 : 1
+  const out: TextItem[] = [
+    { text: st.spec.name, x: card.x + 2, y: card.y + 2, w: card.w - 4, h: 25, size: 13, weight: 650, color: ink, lines: 2, alpha },
+    { text: plural(st.spec.count, 'paper'), x: card.x + 2, y: card.y + 28, w: card.w - 4, h: 10, size: 11, weight: 500, color: '#6e5c46', alpha }
+  ]
+  if (st.spec.project) out.push(...signPlate(paint, st.spec.project, { x: x + 6, y: st.card.y + st.card.h + 4, w: w - 12, h: 12 }, C))
+  if (hits) {
+    // How many matched, on a tab clipped to the card.
+    const label = String(hits)
+    const bw = Math.max(13, artWidth(label, 11, 700) + 7)
+    const bx = x + w - bw - 2
+    const by = st.card.y - 7
+    bm.paint(bx, by, bw, 11, C.accent)
+    bm.paint(bx, by + 11, bw, 1, hex(mix(rgb(C.accent), BLACK, 0.3)))
+    out.push({ text: label, x: bx, y: by, w: bw, h: 11, size: 11, min: 10, weight: 700, color: inkOn(rgb(C.accent)), tabular: true })
+  }
+  if (s.target === `s${st.index}`) outline(bm.paint, { x: x - 3, y, w: w + 6, h }, C.accent)
+  return out
+}
+
+export function drawHall(bm: Bitmap, h: Hall, C: ShelfPalette, s: DrawState): TextItem[] {
+  const paint = bm.paint
+  bm.setDim(C.aisleDeep, 0.5)
+  P.hallWall(paint, C, { x: 0, y: 0, w: h.W, h: h.floorLine }, s.night)
+  // Gloom gathers up toward the ceiling.
+  gradient(bm, 0, h.W, 0, Math.min(90, h.top), BLACK, s.night ? 0.45 : 0.28, 5)
+  for (const g of h.gaps) aisle(bm, h, g, C, s)
+  P.hallFloor(paint, C, { x: 0, y: h.floorLine, w: h.W, h: h.H - h.floorLine })
+  // Shadows of the stacks on the floor, deep at the aisles' mouths.
+  bm.blend(0, h.floorLine, h.W, 2, BLACK, 0.18)
+  for (const g of h.gaps) bm.blend(g.x0, h.floorLine, g.x1 - g.x0, 3, rgb(C.aisleDeep), 0.4)
+  P.rug(paint, C, h.rug, { left: true, right: true })
+
+  const texts: TextItem[] = []
+  for (const st of h.stacks) texts.push(...endPanel(bm, st, C, s))
+
+  // Light: a lamp above each stack end, pooling on the runner.
+  const warm = rgb(C.warm)
+  for (const st of h.stacks) {
+    const cx = st.x + st.w / 2
+    pool(bm, cx, h.floorLine + 22, 56, 16, warm, s.night ? 0.26 : 0.16, 4, { y0: h.floorLine, y1: h.H })
+    pool(bm, cx, st.card.y + 20, 44, 52, warm, s.night ? 0.16 : 0.08, 3)
+  }
+  pool(bm, h.cart.x + h.cart.w / 2, h.floorLine + 24, 70, 18, warm, s.night ? 0.26 : 0.16, 4, { y0: h.floorLine, y1: h.H })
+  if (s.night) bm.blend(0, 0, h.W, h.H, NIGHT, 0.12)
+
+  // Hanging signs.
+  for (const sg of h.signs) {
+    const b = sg.box
+    chains(paint, b.x + 6, b.x + b.w - 7, 0, b.y, C)
+    P.hangingSign(paint, C, b)
+    const lit = sg.target && (s.hover === sg.target || s.target === sg.target)
+    const face = P.hangingSignFace(b)
+    if (lit) outline(paint, face, C.accent)
+    texts.push({ text: sg.text, x: face.x, y: face.y, w: face.w, h: face.h, size: sg.target ? 14 : 15, weight: 650, color: C.ink })
+  }
+
+  // The cart and its piles.
+  const k = h.cart
+  bm.blend(k.x + 2, k.ground - 2, k.w - 2, 3, BLACK, 0.3)
+  P.cart(paint, C, k.body)
+  for (const b of k.books) {
+    if (s.hidden.has(b.item.key)) continue
+    const dimmed = s.searching && s.dim(b.item)
+    drawFlatBook(dimmed ? bm.paintDim : paint, b, C)
+    texts.push(...flatTexts(b, false, dimmed ? 0.45 : 1))
+    if (s.selected.has(b.item.key)) outline(paint, b, C.accent)
+  }
+  P.cart(paint, C, k.body, { front: true })
+  if (k.more > 0) {
+    const t = `+${Math.min(999, k.more)}`
+    const tw = artWidth(t, 11, 700) + 8
+    const tx = k.x + k.w - tw - 8
+    const ty = k.lowTray - 13
+    paint(tx, ty, tw, 12, C.paperDark)
+    paint(tx + 1, ty + 1, tw - 2, 10, C.tag)
+    texts.push({ text: t, x: tx, y: ty + 1, w: tw, h: 10, size: 11, min: 10, weight: 700, color: '#2a1f14', tabular: true })
+  }
+  if (s.target === 'cart' || s.hover === 'cart') outline(paint, { x: k.x - 1, y: k.body.y - 1, w: k.w + 2, h: k.ground - k.body.y + 1 }, C.accent)
+  if (s.searching && s.cartHits) {
+    const label = String(s.cartHits)
+    const bw = Math.max(13, artWidth(label, 11, 700) + 7)
+    const bx = k.x + k.w - bw
+    const by = Math.min(k.body.y, k.y) - 13
+    paint(bx, by, bw, 11, C.accent)
+    texts.push({ text: label, x: bx, y: by, w: bw, h: 11, size: 11, min: 10, weight: 700, color: inkOn(rgb(C.accent)), tabular: true })
+  }
+  return texts
+}
+
+/** The stack end (or the aisle just beside it) under an art pixel. */
+export function stackAt(h: Hall, x: number, y: number): StackBox | null {
+  if (y < h.top - 4 || y > h.floorLine + 10) return null
+  for (const s of h.stacks) if (x >= s.x - 8 && x < s.x + s.w + 8) return s
+  return null
+}
+
+export function onCartAt(h: Hall, x: number, y: number): boolean {
+  const k = h.cart
+  return x >= k.x - 2 && x < k.x + k.w + 2 && y >= k.y - 4 && y < k.ground
+}

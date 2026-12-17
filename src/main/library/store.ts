@@ -85,6 +85,8 @@ export class Library {
   private reloadTimer: NodeJS.Timeout | null = null
   private cacheTimer: NodeJS.Timeout | null = null
   private offlineUntil = 0
+  /** A hand order in `collections` changed (an item filed or removed) and collections.json needs writing. */
+  private ordersDirty = false
   /** deps.fetch, paced per host so a big drop doesn't get refused by Crossref (polite.ts). */
   private net: Fetch | undefined
   private timeouts = 0 // searches that got no answer in time; two in a row count as offline
@@ -148,6 +150,7 @@ export class Library {
     this.mtimes = mtimes
     this.taken = taken
     this.problems = problems
+    this.ordersDirty = false
     this.scheduleCache()
   }
 
@@ -194,6 +197,7 @@ export class Library {
     return this.serial(async () => {
       const item = await this.patchItem(key, patch)
       this.deps.emit({ type: 'changed', keys: [key] })
+      await this.flushOrders()
       return structuredClone(item)
     })
   }
@@ -207,6 +211,7 @@ export class Library {
         done.push(key)
       }
       if (done.length) this.deps.emit({ type: 'changed', keys: done })
+      await this.flushOrders()
     })
   }
 
@@ -218,6 +223,8 @@ export class Library {
       if (v === undefined || v === null) delete next[k]
       else next[k] = v
     }
+    // Details the user corrects are no longer a guess (unless the patch says otherwise).
+    if (old.unverified && !Object.hasOwn(patch ?? {}, 'unverified') && DETAIL_FIELDS.some((k) => JSON.stringify(old[k]) !== JSON.stringify(next[k]))) delete next.unverified
     const item = parseItem(key, JSON.stringify(next)) // re-applies defaults, so a bad patch can't break item.json
     await this.writeItem(item, headerChanged(old, item))
     return item
@@ -231,6 +238,7 @@ export class Library {
         if (!it) continue
         this.items.delete(key)
         this.mtimes.delete(key)
+        for (const c of this.collections) if (c.order?.includes(key)) (c.order = c.order.filter((k) => k !== key)), (this.ordersDirty = true)
         this.touch(`items/${key}`)
         await this.deps.trash(this.abs('items', key))
         // The PDF goes too, unless another item shares it.
@@ -243,6 +251,7 @@ export class Library {
       }
       this.scheduleCache()
       if (gone.length) this.deps.emit({ type: 'removed', keys: gone })
+      await this.flushOrders()
     })
   }
 
@@ -272,9 +281,12 @@ export class Library {
         delete next.proposedBy
         delete next.inbox
         await this.writeItem(next, false)
+        // An agent may have filed it before it was accepted (by writing item.json): give it a place now.
+        this.appendToOrders(key, next.collections)
         done.push(key)
       }
       if (done.length) this.deps.emit({ type: 'changed', keys: done })
+      await this.flushOrders()
     })
   }
 
@@ -305,6 +317,7 @@ export class Library {
         if (k === 'id') continue
         if (k === 'parent' && (v === id || (v && this.isUnder(v as string, id)))) throw new Error('A collection can’t go inside itself.')
         if (v === undefined || v === null || v === '') delete rec[k]
+        else if (k === 'order') c.order = this.cleanOrder(id, v)
         else rec[k] = v
       }
       if (!c.name) c.name = id
@@ -331,12 +344,54 @@ export class Library {
     })
   }
 
+  /** Save the hand-arranged order of a collection's books (the Shelf view room), keeping only its own items, once each. */
+  setOrder(collection: string, keys: string[]): Promise<void> {
+    return this.serial(async () => {
+      const c = this.collections.find((x) => x.id === collection)
+      if (!c) throw new Error(`There is no collection ${collection}.`)
+      c.order = this.cleanOrder(collection, keys)
+      await this.writeCollections()
+    })
+  }
+
+  /** Keys of items that exist and are in the collection, first occurrence only. */
+  private cleanOrder(collection: string, keys: unknown): string[] {
+    if (!Array.isArray(keys)) return []
+    const out = new Set<string>()
+    for (const k of keys) if (typeof k === 'string' && this.items.get(k)?.collections.includes(collection)) out.add(k)
+    return [...out]
+  }
+
+  /** Put a newly filed item at the end of each of these collections' hand order (those that have one). */
+  private appendToOrders(key: string, collections: string[]): void {
+    for (const id of collections) {
+      const c = this.collections.find((x) => x.id === id)
+      if (c?.order && !c.order.includes(key)) c.order.push(key), (this.ordersDirty = true)
+    }
+  }
+
+  /** Keep hand orders in step when an item joins or leaves collections. */
+  private tidyOrders(key: string, before: string[], after: string[]): void {
+    this.appendToOrders(key, after.filter((id) => !before.includes(id)))
+    for (const id of before) {
+      if (after.includes(id)) continue
+      const c = this.collections.find((x) => x.id === id)
+      if (c?.order?.includes(key)) (c.order = c.order.filter((k) => k !== key)), (this.ordersDirty = true)
+    }
+  }
+
+  /** Write collections.json if filing or removing items changed a hand order. Runs inside the write lock. */
+  private async flushOrders(): Promise<void> {
+    if (this.ordersDirty) await this.writeCollections()
+  }
+
   private isUnder(id: string, ancestor: string): boolean {
     for (let c = this.collections.find((x) => x.id === id), n = 0; c && n < 100; c = this.collections.find((x) => x.id === c!.parent), n++) if (c.id === ancestor) return true
     return false
   }
 
   private async writeCollections(): Promise<void> {
+    this.ordersDirty = false
     await this.write('collections.json', serializeCollections(this.collections))
     this.deps.emit({ type: 'collections' })
   }
@@ -494,7 +549,8 @@ export class Library {
       return void r.dups.push(existing.key)
     }
     await this.storePdf(p.path, p.hash)
-    const item = await this.createItem({ ...(fields ?? this.fromPdfAlone(p)), pdf }, p.ref?.key)
+    // No verified record: the details are guesses from the file, marked so the user checks them.
+    const item = await this.createItem(fields ? { ...fields, pdf } : { ...this.fromPdfAlone(p), pdf, unverified: true }, p.ref?.key)
     r.keys.push(item.key)
     if (!fields || p.unsure) r.unverified.add(item.key)
     if (p.error) r.errors.push(`${basename(p.path)} was added, but its details couldn’t be filled in: ${p.error}`)
@@ -553,6 +609,7 @@ export class Library {
       await this.patchItem(key, { collections: [...it.collections, collection] })
       if (!r.changed.includes(key)) r.changed.push(key)
     }
+    await this.flushOrders()
   }
 
   private finish(r: Collector): AddResult {
@@ -596,6 +653,7 @@ export class Library {
     const { key } = item
     this.taken.add(key.toLowerCase())
     await this.write(`items/${key}/item.json`, serializeItem(item))
+    this.tidyOrders(key, this.items.get(key)?.collections ?? [], item.collections)
     this.items.set(key, item)
     const st = await stat(this.abs('items', key, 'item.json')).catch(() => null)
     if (st) this.mtimes.set(key, st.mtimeMs)
@@ -710,6 +768,9 @@ class Collector {
   errors: string[] = []
   unverified = new Set<string>() // new items made from guesses, not looked-up metadata
 }
+
+/** Bibliographic details: editing any of them clears `unverified`. */
+const DETAIL_FIELDS = ['type', 'title', 'authors', 'year', 'journal', 'volume', 'issue', 'pages', 'doi', 'arxiv', 'url'] as const
 
 const normTitle = (s: string): string => s.normalize('NFKD').replace(/[^\p{L}\p{N}]/gu, '').toLowerCase().slice(0, 80)
 

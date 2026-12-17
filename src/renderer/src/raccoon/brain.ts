@@ -3,8 +3,8 @@
 // book under the pointer, and keeps everything inside whatever geometry it's given. Deterministic
 // for a given seed, clock and host, so it can be tested without a DOM.
 import type { Plank, RaccoonEvent, RaccoonHost, StageGeometry } from '../contracts'
-import { BITS, BIT_NAMES, BitName, POTTER, REACTIONS, Script, aside, dropKeys, potter } from './bits'
-import { Ctx, Fx, HALF, Held, Prop, State, Step, clampX, duration, ownFloor } from './steps'
+import { BITS, BIT_NAMES, BIT_SCENES, BitName, POTTER, REACTIONS, Script, aside, dropKeys, potter } from './bits'
+import { Ctx, Fx, HALF, Held, Prop, State, Step, TALL, aisles, clampX, duration, ownFloor } from './steps'
 
 export interface BrainOptions {
   seed?: number
@@ -29,8 +29,10 @@ export interface Look {
   props: Prop[]
   fx: Fx[]
   clip: number | null
+  clipX: [number, number] | null
   hang: boolean
   rugLift: boolean
+  jingle: boolean
   rugX: number
   floorY: number
   height: number
@@ -81,6 +83,7 @@ export class Brain {
   private planksBefore: Plank[] = []
   private newPlank: { p: Plank; at: number } | null = null
   private g: StageGeometry
+  private scene: StageGeometry['scene'] | null = null
   private rugX = 0
   private flash: { fx: Fx[]; until: number } | null = null
 
@@ -104,8 +107,11 @@ export class Brain {
       props: [],
       fx: [],
       clip: null,
+      clipX: null,
       hang: false,
-      rugLift: false
+      rugLift: false,
+      jingle: false,
+      off: false
     }
   }
 
@@ -116,6 +122,8 @@ export class Brain {
   react(e: RaccoonEvent): void {
     // the same news twice doesn't restart it, and a nag about unpushed work comes at most every few minutes
     if (this.script?.name === e) return
+    // coming in after you outranks other news for a moment
+    if (this.pending === 'scene' || (this.script?.name === 'scene' && e !== 'scene')) return
     if (e === 'unpushed') {
       const last = [...this.log].reverse().find((l) => l.name === 'unpushed')
       if (last && this.last >= 0 && this.last - last.at < 180000) return
@@ -142,7 +150,7 @@ export class Brain {
       night: this.night,
       rugX: this.rugX,
       newPlank: this.newPlank && now - this.newPlank.at < 15000 ? this.newPlank.p : null,
-      clear: (x0, x1, y) => !avoid || !(x0 < avoid.x + avoid.w && x1 > avoid.x && y - 17 < avoid.y + avoid.h && y > avoid.y)
+      clear: (x0, x1, y) => !avoid || !(x0 < avoid.x + avoid.w && x1 > avoid.x && y - TALL < avoid.y + avoid.h && y > avoid.y)
     }
   }
 
@@ -160,11 +168,22 @@ export class Brain {
     const sig = signature(g)
     if (first) {
       this.sig = sig
+      this.scene = g.scene
       this.planksBefore = g.planks.slice()
       this.rugX = rugSpot(g)
-      this.s.x = clampX(g, this.rugX + 14)
+      this.s.x = clampX(g, this.rugX + 30)
       this.s.y = g.floorY
       this.nextBitAt = now + this.between(BIT_MIN, BIT_MAX)
+    } else if (g.scene !== this.scene) {
+      // a new scene: drop everything and come in after you
+      this.scene = g.scene
+      this.sig = sig
+      this.planksBefore = g.planks.slice()
+      this.newPlank = null
+      this.rugX = rugSpot(g)
+      this.abort(true)
+      this.s.x = clampX(g, this.s.x)
+      if (this.pending !== 'scene' && !this.reduced) this.pending = 'scene'
     } else if (sig !== this.sig) {
       const added = g.planks.filter((p) => !this.planksBefore.some((q) => q.x0 === p.x0 && q.x1 === p.x1 && q.y === p.y))
       if (added.length && this.planksBefore.length) this.newPlank = { p: added[added.length - 1], at: now }
@@ -185,8 +204,9 @@ export class Brain {
 
     if (this.clicked) {
       this.clicked = false
-      if (this.s.y === g.floorY && this.s.clip === null && this.script?.kind !== 'reaction') this.start({ name: 'keys', kind: 'reaction', steps: dropKeys() }, now)
-      else this.flash = { fx: [{ k: 'sparkle', x: this.s.x + this.s.face * 5, y: this.s.y - 5, n: 0 }], until: now + 900 }
+      const free = this.s.y === g.floorY && this.s.clip === null && this.s.clipX === null && !this.s.off && this.script?.kind !== 'reaction'
+      if (free) this.start({ name: 'keys', kind: 'reaction', steps: dropKeys() }, now)
+      else this.flash = { fx: [{ k: 'sparkle', x: this.s.x + this.s.face * 10, y: this.s.y - 14, n: 0 }], until: now + 900 }
     }
     if (this.pendingDebug) {
       const name = this.pendingDebug
@@ -229,11 +249,12 @@ export class Brain {
       const r = av.x + av.w + HALF + 1
       s.x = clampX(g, l >= HALF ? l : r)
     }
-    Object.assign(s, { face: 1, body: 'sitHold', head: 'read', tail: 'low', headDy: 0, dx: 0, dy: 0, clip: null, hang: false, rugLift: false, props: [], fx: [] })
+    Object.assign(s, { face: 1, body: 'sitHold', head: 'read', tail: 'curl', headDy: 0, dx: 0, dy: 0, clip: null, clipX: null, hang: false, rugLift: false, jingle: false, off: false, props: [], fx: [] })
     s.held = [{ k: 'book', at: 'chest', color: '#36604a', open: true }]
+    this.pending = null
     if (this.clicked) {
       this.clicked = false
-      this.flash = { fx: [{ k: 'sparkle', x: s.x + 5, y: s.y - 5, n: 0 }], until: now + 900 }
+      this.flash = { fx: [{ k: 'sparkle', x: s.x + 10, y: s.y - 14, n: 0 }], until: now + 900 }
     }
   }
 
@@ -245,7 +266,7 @@ export class Brain {
   private next(t: number, now: number): void {
     const c = this.ctx(now)
     if (t >= this.nextBitAt) {
-      const names = BIT_NAMES.filter((n) => n !== this.lastBit)
+      const names = BIT_NAMES.filter((n) => n !== this.lastBit && BIT_SCENES[n].includes(c.g.scene))
       // shuffle, then take the first that the scene allows
       for (let i = names.length - 1; i > 0; i--) {
         const j = Math.floor(this.rng() * (i + 1))
@@ -280,6 +301,9 @@ export class Brain {
     s.fx = []
     s.hang = false
     s.rugLift = false
+    s.jingle = false
+    s.clipX = null
+    s.off = false
     s.headDy = 0
     s.dx = 0
     s.dy = 0
@@ -339,6 +363,9 @@ export class Brain {
     s.fx = []
     s.hang = false
     s.rugLift = false
+    s.jingle = false
+    s.clipX = null
+    s.off = false
     s.headDy = 0
     s.dx = 0
     s.dy = 0
@@ -349,15 +376,16 @@ export class Brain {
 
   private overlaps(r: { x: number; y: number; w: number; h: number }): boolean {
     const s = this.s
-    const top = s.clip !== null ? Math.max(s.y - 17, -1e9) : s.y - 17
+    const top = s.y - TALL
     const bottom = s.clip !== null ? Math.min(s.y, s.clip) : s.y
-    return s.x - 6 < r.x + r.w && s.x + 6 > r.x && top < r.y + r.h && bottom > r.y
+    return s.x - 12 < r.x + r.w && s.x + 12 > r.x && top < r.y + r.h && bottom > r.y
   }
 
   private keepInside(): void {
     const g = this.g
     const s = this.s
-    s.x = clampX(g, s.x)
+    if (s.off) s.x = Math.round(Math.max(-HALF * 3, Math.min(g.width + HALF * 3, s.x)))
+    else s.x = clampX(g, s.x)
     if (s.y > g.floorY && s.clip === null) s.y = g.floorY
     for (const p of s.props) p.x = Math.max(0, Math.min(Math.max(0, g.width - 1), p.x))
   }
@@ -372,8 +400,9 @@ export class Brain {
       if (head === 'auto') head = blink ? 'blink' : twitch ? 'twitch' : 'front'
       else if (head === 'autoRead') head = blink ? 'shut' : 'read'
       if (tail === 'auto') {
+        // a slow swish now and then
         const ph = now % 7000
-        tail = ph < 1800 && Math.floor(ph / 450) % 2 ? 'sway' : 'up'
+        tail = ph < 1800 ? ['sway', 'up', 'sway2', 'up'][Math.floor(ph / 450) % 4] : 'up'
       }
     } else {
       if (head === 'auto') head = 'front'
@@ -396,8 +425,10 @@ export class Brain {
       props: s.props.map((p) => ({ ...p, colors: p.colors?.slice() })),
       fx: [...s.fx, ...flash].map((f) => ({ ...f })),
       clip: s.clip,
+      clipX: s.clipX ? [s.clipX[0], s.clipX[1]] : null,
       hang: s.hang,
       rugLift: s.rugLift,
+      jingle: s.jingle,
       rugX: this.rugX,
       floorY: this.g.floorY,
       height: this.g.height,
@@ -408,17 +439,22 @@ export class Brain {
 
 function signature(g: StageGeometry): string {
   const pl = (p: Plank): string => `${p.x0},${p.x1},${p.y}`
-  return [g.width, g.height, g.floorY, g.planks.map(pl).join(';'), g.bookcaseTops.map(pl).join(';')].join('|')
+  return [g.scene, g.width, g.height, g.floorY, g.planks.map(pl).join(';'), g.bookcaseTops.map(pl).join(';')].join('|')
 }
 
-/** The rug, the raccoon's reading spot: a bit of free floor, clear of the cart. */
+/**
+ * The raccoon's reading spot: clear floor where it covers nothing you'd want to click. In the hall,
+ * the mouth of the first aisle past the cart; in a room, a gap between bookcases past the door;
+ * otherwise a little way in from the left, clear of the cart and the door.
+ */
 export function rugSpot(g: StageGeometry): number {
   const w = g.width
-  if (w < 40) return Math.round(w / 2)
-  const cart = g.cart
-  let x = Math.round(w * 0.12) + 10
-  if (cart && x + 9 > cart.x && x - 9 < cart.x + cart.w) {
-    x = cart.x - 14 >= 10 ? cart.x - 14 : cart.x + cart.w + 14
-  }
+  if (w < 60) return Math.round(w / 2)
+  const blocked = (x: number): boolean =>
+    (!!g.cart && x + HALF > g.cart.x && x - HALF < g.cart.x + g.cart.w) || (!!g.door && x + HALF > g.door.x && x - HALF < g.door.x + g.door.w)
+  const gaps = aisles(g).filter((x) => !blocked(x))
+  if (gaps.length) return clampX(g, gaps[0])
+  let x = Math.round(w * 0.12) + 24
+  for (let k = 0; k < 12 && blocked(x); k++) x += 24
   return clampX(g, x)
 }
