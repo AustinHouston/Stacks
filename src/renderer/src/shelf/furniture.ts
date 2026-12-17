@@ -65,7 +65,7 @@ export function chains(paint: Paint, x0: number, x1: number, y0: number, y1: num
 
 // ---------- Bookcases ----------
 
-export const CASE = { inner: 72, plank: 4, crown: 9, plinth: 8, side: 5, innerW: 118 }
+export const CASE = { inner: 78, plank: 4, crown: 9, plinth: 8, side: 5, innerW: 118 }
 export const CASE_W = CASE.innerW + 2 * CASE.side
 
 export function caseHeight(rows: number): number {

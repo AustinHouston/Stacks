@@ -40,6 +40,8 @@ export interface Room {
   floorY: number
   spec: StackSpec
   caseTop: number
+  /** The height the nave is drawn for: lower than the stack's top, so the stack stands in front of its windows. */
+  naveTop: number
   rows: number
   /** The stack's carved end, face on, at the left of its run of shelves. */
   end: StackBox
@@ -55,6 +57,7 @@ export interface Room {
 
 const CAP = CASE.innerW - 3 // usable width of a full-size plank
 const MARGIN = 36 // floor either side of the stack
+const ROWS = 3
 
 /** How many planks the books need, packed tight. */
 function planksNeeded(widths: number[]): number {
@@ -68,15 +71,13 @@ function planksNeeded(widths: number[]): number {
 }
 
 export function layoutRoom(spec: StackSpec, viewW: number, H: number): Room {
-  const floorLine = H - 40
+  const floorLine = H - 30
   const floorY = floorLine + 2 // the raccoon's floor
-  // The roof is the point of the view: the stack leaves the top third or more of it to the nave.
-  const vault = Math.max(108, Math.round(floorLine * 0.36))
-  const maxRows = Math.max(2, Math.min(5, Math.floor((floorLine - vault - CASE.crown - CASE.plinth) / (CASE.inner + CASE.plank))))
+  // Every stack is three shelves high, like the stacks in the hall. The books come first: the stack stands in
+  // front of the nave's windows, and the vault shows above it.
+  const rows = ROWS
   const widths = spec.items.map(bookWidth)
   const need = planksNeeded(widths)
-  // A small collection gets a shorter stack rather than empty shelves; a big one, a long run.
-  const rows = need <= maxRows ? Math.max(2, Math.min(maxRows, Math.max(need, Math.ceil(spec.items.length / 4)))) : maxRows
   const nCases = Math.max(1, Math.ceil(need / rows))
   // One section for a few books is made narrower, so they don't stand lost in it.
   const total = widths.reduce((a, w) => a + w, 0)
@@ -189,9 +190,9 @@ export function layoutRoom(spec: StackSpec, viewW: number, H: number): Room {
   for (const b of books) b.x += dx
   if (shelfPlant) shelfPlant.x += dx
   const runEnd = x + dx
-  const rug: Box = { x: end.x - 10, y: floorLine + 10, w: runEnd - end.x + 20, h: 22 }
+  const rug: Box = { x: end.x - 10, y: floorLine + 8, w: runEnd - end.x + 20, h: 22 }
   const door: Box = { x: end.x - 3, y: end.y - 10, w: end.w + 6, h: end.h + 10 }
-  return { kind: 'room', W, H, floorLine, floorY, spec, caseTop, rows, end, cases, planks, books, door, plaque: { ...end.card }, base: floorLine - 16, shelfPlant, rug }
+  return { kind: 'room', W, H, floorLine, floorY, spec, caseTop, naveTop: Math.min(floorLine - 40, caseTop + 38), rows, end, cases, planks, books, door, plaque: { ...end.card }, base: floorLine - 16, shelfPlant, rug }
 }
 
 /** Crown moulding, a frieze and a picture rail across the top of a room's wall. */
@@ -206,7 +207,7 @@ export function upperWall(paint: Bitmap['paint'], C: ShelfPalette, W: number, ni
 export function drawRoom(bm: Bitmap, r: Room, C: ShelfPalette, s: DrawState): TextItem[] {
   const paint = bm.paint
   bm.setDim(C.back, 0.6)
-  drawNave(bm, C, { W: r.W, H: r.H, caseTop: r.caseTop, base: r.base, night: s.night })
+  drawNave(bm, C, { W: r.W, H: r.H, caseTop: r.naveTop, base: r.base, night: s.night })
   // The hall's boards, running back into shadow under the far wall.
   P.hallFloor(paint, C, { x: 0, y: r.base, w: r.W, h: r.H - r.base })
   gradient(bm, 0, r.W, r.base, r.floorLine - r.base + 6, BLACK, 0.42, 4)

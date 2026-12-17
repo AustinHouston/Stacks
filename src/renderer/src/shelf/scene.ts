@@ -22,6 +22,8 @@ export interface DrawState {
   searching: boolean
   hidden: Set<string> // books drawn over the scene instead (being dragged, arriving)
   night: boolean
+  /** Evening or early morning by the clock: the light is warm and low. */
+  dusk?: boolean
   hover: string | null // 'door', 'cart', a stack's index as 's3', a crate's collection id as 'c:<id>'
   target: string | null // where a drag would land, in the same terms
   hits: Map<string, number> // hall: matches per stack id

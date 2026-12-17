@@ -1,6 +1,8 @@
 // The theme picker: a status-bar button that opens a popover of theme swatches, each a miniature of the app
 // (toolbar, sidebar, list with a selected row) drawn in that theme's own colours, plus "Match system".
 // Picking applies at once; arrow keys move through the swatches; Esc or a click outside closes it.
+// Below the swatches, two choices for the Shelves view: how names are lettered on spines, and its light.
+import { libraryLight, LibraryLight, setLibraryLight, setSpineStyle, spineStyle, SpineStyle } from '../shelf/prefs'
 import { applyTheme, onTheme, SYSTEM, Theme, THEMES, theme, themeChoice } from '../theme'
 
 const isSystemDark = (): boolean => matchMedia('(prefers-color-scheme: dark)').matches
@@ -52,6 +54,49 @@ function splitMini(): HTMLElement {
   b.classList.add('tp-split-dark')
   wrap.append(a, b)
   return wrap
+}
+
+/** A row of mutually exclusive choices (a radio group drawn as a segmented control). */
+function segmented<T extends string>(label: string, options: { value: T; name: string; title?: string }[], get: () => T, set: (v: T) => void): HTMLElement {
+  const row = document.createElement('div')
+  row.className = 'tp-row'
+  const lab = document.createElement('span')
+  lab.className = 'tp-row-label'
+  lab.textContent = label
+  const id = `tp-${label.toLowerCase().replace(/\W+/g, '-')}`
+  lab.id = id
+  const seg = document.createElement('div')
+  seg.className = 'tp-seg'
+  seg.setAttribute('role', 'radiogroup')
+  seg.setAttribute('aria-labelledby', id)
+  const btns = options.map((o) => {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.setAttribute('role', 'radio')
+    b.textContent = o.name
+    if (o.title) b.title = o.title
+    b.onclick = () => (set(o.value), sync())
+    return b
+  })
+  const sync = (): void =>
+    btns.forEach((b, i) => {
+      const on = options[i].value === get()
+      b.setAttribute('aria-checked', String(on))
+      b.tabIndex = on ? 0 : -1
+    })
+  seg.addEventListener('keydown', (e) => {
+    const i = btns.indexOf(document.activeElement as HTMLButtonElement)
+    const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0
+    if (i < 0 || !step) return
+    e.preventDefault()
+    const to = (i + step + btns.length) % btns.length
+    btns[to].focus()
+    btns[to].click()
+  })
+  seg.append(...btns)
+  sync()
+  row.append(lab, seg)
+  return row
 }
 
 export function mountThemePicker(btn: HTMLButtonElement): void {
@@ -158,7 +203,29 @@ export function mountThemePicker(btn: HTMLButtonElement): void {
         close()
       }
     })
-    pop.append(head, group)
+    const shelves = document.createElement('div')
+    shelves.className = 'tp-head tp-sub'
+    shelves.textContent = 'Shelves'
+    const spines = segmented<SpineStyle>(
+      'Names on spines',
+      [
+        { value: 'up', name: 'Up the spine' },
+        { value: 'stacked', name: 'Stacked letters', title: 'Upright capitals, one under another' }
+      ],
+      spineStyle,
+      setSpineStyle
+    )
+    const light = segmented<LibraryLight>(
+      'Light',
+      [
+        { value: 'clock', name: 'Time of day', title: 'Day, dusk and night by your clock' },
+        { value: 'day', name: 'Day' },
+        { value: 'night', name: 'Night' }
+      ],
+      libraryLight,
+      setLibraryLight
+    )
+    pop.append(head, group, shelves, spines, light)
     document.body.append(pop)
     sync()
     // Sit above the status bar, right-aligned with the button but kept inside the window.

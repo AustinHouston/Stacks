@@ -18,6 +18,8 @@ export interface TextItem {
   color: string
   /** Rotated to read bottom-to-top (a book's spine). */
   rot?: boolean
+  /** Upright letters one under another, from the top of the box (a book's spine, lettered the other way). */
+  stack?: boolean
   align?: 'left' | 'center' | 'right'
   /** Up to this many lines, wrapped at spaces; the last is cut with "…". Default 1. */
   lines?: number
@@ -125,7 +127,24 @@ export function drawTexts(ctx: CanvasRenderingContext2D, items: readonly TextIte
     ctx.fillStyle = t.color
     ctx.globalAlpha = t.alpha ?? 1
     const lh = Math.round(px * (t.leading ?? 1.18))
-    if (t.rot) {
+    if (t.stack) {
+      const chars = [...t.text]
+      let lh = Math.round(px * 1.04)
+      const widest = Math.max(...chars.map((c) => ctx.measureText(c).width))
+      // Smaller letters before cutting: never wider than the box, never below the shrink floor.
+      const floor = Math.round((t.shrink ?? t.min ?? 9) * (cssPerArt / 2) * v.dpr * 2) / 2
+      const fitPx = Math.min(px, (px * bw * 0.92) / Math.max(1, widest), bh / Math.max(1, chars.length) / 1.04)
+      if (fitPx < px) {
+        px = Math.max(floor, Math.floor(fitPx * 2) / 2)
+        font = `${t.weight ?? 500} ${px}px ${FONT}`
+        ctx.font = font
+        lh = Math.round(px * 1.04)
+      }
+      const room = Math.max(1, Math.floor(bh / lh))
+      const shown = chars.length > room ? [...chars.slice(0, Math.max(1, room - 1)), '…'] : chars
+      ctx.textAlign = 'center'
+      shown.forEach((c, i) => ctx.fillText(c, Math.round(X + bw / 2), Math.round(Y + lh * (i + 0.5))))
+    } else if (t.rot) {
       const lines = fitted(ctx, t, font, bh)
       ctx.save()
       ctx.translate(Math.round(X + bw / 2), Math.round(Y + bh))

@@ -1,10 +1,11 @@
 // Books in pixel art: standing on a shelf (spine out) or lying flat on the cart and the triage table.
-// The spine carries the family name (rotated, bottom to top) and the year on a cream library label at
+// The spine carries the family name (rotated, bottom to top, or stacked upright if the reader prefers) and the year on a cream library label at
 // its foot; both are crisp text (text.ts), placed in the boxes these functions report.
 import { Item } from '../../../shared/types'
 import { Paint } from '../contracts'
 import { spineName, spineYear } from './order'
 import { hex, inkOn, mix, palette, rgb, ShelfPalette, spineColor, spineTones } from './palette'
+import { spineStyle } from './prefs'
 import { artWidth, TextItem } from './text'
 
 export interface BookBox {
@@ -17,15 +18,15 @@ export interface BookBox {
 
 /** Spine height by kind of work: articles shorter, books and theses tall. */
 export function bookHeight(item: Item): number {
-  const h: Record<Item['type'], number> = { misc: 54, article: 56, inproceedings: 58, preprint: 58, incollection: 60, report: 60, book: 64, thesis: 66 }
-  return h[item.type] ?? 56
+  const h: Record<Item['type'], number> = { misc: 60, article: 62, inproceedings: 64, preprint: 64, incollection: 66, report: 66, book: 70, thesis: 72 }
+  return h[item.type] ?? 62
 }
 
 /** How tall a book stands on a shelf: its type's height, taller (up to the shelf's room) when its name needs it. */
 export function spineHeight(item: Item): number {
   const extra = (item.starred ? 2 : 0) + (item.retracted ? 7 : 0)
   const need = artWidth(spineName(item), 12, 600) + LABEL_H + 10 + extra
-  return Math.max(bookHeight(item), Math.min(66, need))
+  return Math.max(bookHeight(item), Math.min(72, need))
 }
 
 /** Spine thickness from the page count, wide enough for the lettering. */
@@ -126,14 +127,20 @@ export function spineTexts(b: BookBox, C: ShelfPalette, lift = 0, alpha = 1): Te
   const t = spineTones(it, !it.opened && !!it.pdf)
   const top = y + (it.starred ? 7 : 5) + (it.retracted ? 7 : 0)
   const out: TextItem[] = []
+  const stacked = spineStyle() === 'stacked'
+  // The family name: up the spine, or (a reader's choice) upright capitals stacked one under another.
+  const name = (x: number, w: number, h: number, color: string, a: number): TextItem =>
+    stacked
+      ? { text: spineName(it).toLocaleUpperCase(), x, y: top, w, h, size: 12.5, shrink: 9, weight: 700, color, stack: true, alpha: a }
+      : { text: spineName(it), x, y: top, w, h, size: 13, shrink: 11, weight: 600, color, rot: true, alpha: a }
   if (hollow) {
     const ink = inkOn(rgb(hollowFill(it, C)))
-    out.push({ text: spineName(it), x: b.x + 1, y: top, w: b.w - 2, h: y + b.h - 4 - top - 12, size: 13, shrink: 11, weight: 600, color: ink, rot: true, alpha: alpha * 0.85 })
+    out.push(name(b.x + 1, b.w - 2, y + b.h - 4 - top - 12, ink, alpha * 0.85))
     out.push({ text: spineYear(it), x: b.x + 1, y: y + b.h - 14, w: b.w - 2, h: 11, size: 11, min: 9, weight: 600, color: ink, tabular: true, alpha: alpha * 0.85 })
     return out
   }
   const ly = y + b.h - LABEL_H - 3
-  out.push({ text: spineName(it), x: b.x + 2, y: top, w: b.w - 4, h: ly - 1 - top, size: 13, shrink: 11, weight: 600, color: inkOn(rgb(t.cloth)), rot: true, alpha })
+  out.push(name(b.x + 2, b.w - 4, ly - 1 - top, inkOn(rgb(t.cloth)), alpha))
   // The year is never cut: on a thin spine at a small scale it shrinks to fit instead.
   out.push({ text: spineYear(it), x: b.x + 1, y: ly, w: b.w - 2, h: LABEL_H - 1, size: 11, min: 9, shrink: 5, weight: 600, color: '#2a1f14', tabular: true, alpha })
   return out
@@ -145,7 +152,7 @@ export const FLAT_H = 10
 
 /** A flat book's length, from its height when standing. */
 export function flatWidth(item: Item): number {
-  return bookHeight(item) - 4
+  return bookHeight(item) - 10
 }
 
 export function drawFlatBook(paint: Paint, b: BookBox, C: ShelfPalette, dx = 0, dy = 0): void {

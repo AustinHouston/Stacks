@@ -69,6 +69,15 @@ export interface Hall {
   rug: Box
   /** A chalkboard on an easel beside the cart, when the library has no books yet. */
   board: Box | null
+  /** The reading nook behind the cart: a fireplace on a chimney breast, armchairs either side, coffee. */
+  nook: Nook
+}
+
+export interface Nook {
+  chimney: Box // the breast's face, from the ceiling to where the wall meets the floor
+  painting: Box
+  chairs: Box[]
+  table: Box
 }
 
 export function layoutHall(snap: LibrarySnapshot | null, viewW: number, H: number, override?: { id: string; keys: string[] } | null): Hall {
@@ -107,9 +116,27 @@ export function layoutHall(snap: LibrarySnapshot | null, viewW: number, H: numbe
   const stacks: StackBox[] = []
   const gaps: Gap[] = []
   const signs: Hall['signs'] = []
+  // ---------- The reading nook behind it ----------
+  // A fireplace on a chimney breast in the back wall (which stands where the stacks end), an armchair either
+  // side and coffee on a little table. The cart's sign hangs over the mantel, so the fire shows below it.
+  const yWall = Math.round(eye + (floorLine - eye) * (F / (F + DEPTH)))
+  const chimney: Box = { x: 22, y: 0, w: 96, h: yWall }
+  const chairFoot = yWall + 15
+  const AC = P.SIZE.armchair
+  const CT = P.SIZE.coffeeTable
+  const chairs: Box[] = [
+    { x: 0, y: chairFoot - AC.h, w: AC.w, h: AC.h },
+    { x: chimney.x + chimney.w - 12, y: chairFoot - AC.h, w: AC.w, h: AC.h }
+  ]
+  const table: Box = { x: chairs[1].x + AC.w + 4, y: yWall + 17 - CT.h, w: CT.w, h: CT.h }
+  const signH = P.SIZE.hangingSign.h
+  const signY = Math.max(6, yWall - P.SIZE.fireplace.h - 20 - signH)
+  const painting: Box = { x: chimney.x + chimney.w / 2 - P.SIZE.painting.w / 2, y: Math.max(12, signY - P.SIZE.painting.h - 8), w: P.SIZE.painting.w, h: P.SIZE.painting.h }
+  const nook: Nook = { chimney, painting, chairs, table }
+
   const cartSignW = Math.max(P.SIZE.hangingSign.w, artWidth(`New arrivals  ${inbox.length}`, 14, 650) + 22)
-  signs.push({ box: { x: cx + Math.floor((cw - cartSignW) / 2) + 4, y: Math.max(6, pileTop - 34 - P.SIZE.hangingSign.h), w: cartSignW, h: P.SIZE.hangingSign.h }, text: inbox.length ? `New arrivals · ${inbox.length}` : 'New arrivals', target: 'cart' })
-  let x = cx + cw + 14
+  signs.push({ box: { x: chimney.x + Math.floor((chimney.w - cartSignW) / 2), y: signY, w: cartSignW, h: signH }, text: inbox.length ? `New arrivals · ${inbox.length}` : 'New arrivals', target: 'cart' })
+  let x = Math.max(cx + cw + 14, table.x + table.w + 12)
   let board: Box | null = null
   if (snap && !snap.items.length) {
     const bw = 156
@@ -144,7 +171,7 @@ export function layoutHall(snap: LibrarySnapshot | null, viewW: number, H: numbe
   x += GAP + 22
   const W = Math.max(viewW, x)
   const rug: Box = { x: 8, y: floorLine + 16, w: W - 16, h: 30 }
-  return { kind: 'hall', W, H, floorLine, floorY: floorLine + 38, top, eye, zBack: Math.max(160, maxDepth + 50), stacks, gaps, signs, cart: cartBox, rug, board }
+  return { kind: 'hall', W, H, floorLine, floorY: floorLine + 38, top, eye, zBack: Math.max(160, maxDepth + 50), stacks, gaps, signs, cart: cartBox, rug, board, nook }
 }
 
 // ---------- Drawing ----------
@@ -200,6 +227,9 @@ function sideFace(bm: Bitmap, h: Hall, s: StackBox, edge: number, vp: number, C:
       bm.blend(x, y, 1, 1, c, 1)
       bm.blend(x, y, 1, 1, deep, fog)
     }
+    // The side's shadow on the floor beside it.
+    bm.blend(x, yb, 1, 1, BLACK, 0.32)
+    bm.blend(x + dir, yb, 1, 1, BLACK, 0.16)
   }
   // The far end of the stack.
   const xf = Math.round(vp + (edge - vp) * sFar) - (dir < 0 ? 1 : 0)
@@ -208,46 +238,15 @@ function sideFace(bm: Bitmap, h: Hall, s: StackBox, edge: number, vp: number, C:
   bm.blend(xf, yt, 1, yb - yt, mix(rgb(C.wood), deep, 0.5), 1)
 }
 
-/** The floor of an aisle, from the hall's front edge back to where the stacks end: boards running back toward
- *  the vanishing point, darker with distance, so the side above it stands on something. */
-function aisleFloor(bm: Bitmap, h: Hall, g: Gap, vp: number, C: ShelfPalette): void {
-  const sFar = F / (F + DEPTH)
-  const yBack = Math.round(h.eye + (h.floorLine - h.eye) * sFar)
-  const base = rgb(C.floor)
-  const board = mix(base, rgb(C.woodDark), 0.25)
-  const seamC = mix(base, BLACK, 0.4)
-  const deep = mix(rgb(C.woodDark), BLACK, 0.5)
-  const BOARD = 7 // board width at the front edge
-  const x0 = Math.round(g.x0)
-  const x1 = Math.round(g.x1)
-  for (let y = yBack; y < h.floorLine; y++) {
-    const sc = (y + 0.5 - h.eye) / (h.floorLine - h.eye)
-    const z = F * (1 / sc - 1)
-    const fog = Math.min(0.62, 0.12 + (0.5 * z) / DEPTH)
-    const scNext = (y + 1.5 - h.eye) / (h.floorLine - h.eye)
-    const zNext = F * (1 / scNext - 1)
-    for (let x = x0; x < x1; x++) {
-      const u = vp + (x + 0.5 - vp) / sc // where this pixel's board is at the front edge
-      const uNext = vp + (x + 1.5 - vp) / sc
-      const k = Math.floor(u / BOARD)
-      let c = k & 1 ? board : base
-      if (Math.floor(uNext / BOARD) !== k) c = seamC
-      else {
-        const off = ((k * 37) % 24) / 24
-        if (Math.floor(z / 24 + off) !== Math.floor(zNext / 24 + off)) c = seamC
-      }
-      bm.blend(x, y, 1, 1, c, 1)
-      bm.blend(x, y, 1, 1, deep, fog)
-    }
-  }
-  // Where the floor meets the far wall, in shadow.
-  bm.blend(x0, yBack - 1, x1 - x0, 2, BLACK, 0.3)
+/** Where the floor meets the back wall: the stacks run back to it, so it is as far away as their far ends. */
+export function wallBase(h: Hall): number {
+  return Math.round(h.eye + (h.floorLine - h.eye) * (F / (F + DEPTH)))
 }
 
 /** Each stack shows the side that faces the middle of the hall, down the aisle beside it, in one-point perspective:
  *  left of the middle a stack shows its right side running back to the right, and the mirror image right of it.
  *  Where two sides face each other across the aisle in the middle, both show, meeting at the aisle's centre.
- *  The sides stand in the room like the rest of the stack: the hall's wall shows above the aisle floor. */
+ *  The sides stand on the hall's one floor, which runs back between the stacks to the wall behind them. */
 function aisles(bm: Bitmap, h: Hall, C: ShelfPalette, s: DrawState): void {
   const mid = h.W / 2
   const dim = (st: StackBox): boolean => s.searching && !(s.hits.get(String(st.spec.id)) ?? 0)
@@ -258,10 +257,25 @@ function aisles(bm: Bitmap, h: Hall, C: ShelfPalette, s: DrawState): void {
     const centre = (g.x0 + g.x1) / 2
     const vpL = R ? centre : g.x1 - 2
     const vpR = L ? centre : g.x0 + 2
-    aisleFloor(bm, h, g, L ? vpL : vpR, C)
     if (L) sideFace(bm, h, L, g.x0, vpL, C, dim(L))
     if (R) sideFace(bm, h, R, g.x1, vpR, C, dim(R))
   }
+}
+
+/** What stands on the floor in the nook (the chimney breast is drawn with the wall): the fire's light on the
+ *  hearth and floor, the armchairs and the coffee table, each with its shadow. */
+function nookFront(bm: Bitmap, h: Hall, C: ShelfPalette, s: DrawState): void {
+  const n = h.nook
+  const base = n.chimney.y + n.chimney.h
+  const fire = P.fireBox(n.chimney)
+  const warm = rgb(C.warm)
+  pool(bm, fire.x + fire.w / 2, base + 4, s.night ? 70 : 52, s.night ? 18 : 13, warm, s.night ? 0.34 : 0.2, 4, { y0: base, y1: h.H })
+  for (const c of n.chairs) {
+    bm.blend(c.x + 2, c.y + c.h - 1, c.w - 4, 2, BLACK, 0.28)
+    P.armchair(bm.paint, C, c)
+  }
+  bm.blend(n.table.x + 4, n.table.y + n.table.h - 1, n.table.w - 8, 2, BLACK, 0.28)
+  P.coffeeTable(bm.paint, C, n.table, s.night)
 }
 
 /** Enamel colours for each collection's band, finial and medallion: deep, library-like, distinct. */
@@ -437,13 +451,23 @@ export function endPanel(bm: Bitmap, st: StackBox, C: ShelfPalette, s: DrawState
 export function drawHall(bm: Bitmap, h: Hall, C: ShelfPalette, s: DrawState): TextItem[] {
   const paint = bm.paint
   bm.setDim(C.aisleDeep, 0.5)
-  P.hallWall(paint, C, { x: 0, y: 0, w: h.W, h: h.floorLine }, s.night)
+  // One floor runs from the front of the hall back to the wall behind the stacks; the wall stands on it.
+  const yWall = wallBase(h)
+  P.hallWall(paint, C, { x: 0, y: 0, w: h.W, h: yWall }, s.night)
+  P.chimneyBreast(paint, C, h.nook.chimney, s.night)
+  if (h.nook.painting.y + h.nook.painting.h < h.nook.chimney.y + h.nook.chimney.h - P.SIZE.fireplace.h - 16) P.painting(paint, C, h.nook.painting, 1)
   // Gloom gathers up toward the ceiling.
   gradient(bm, 0, h.W, 0, Math.min(90, h.top), BLACK, s.night ? 0.45 : 0.28, 5)
+  P.hallFloor(paint, C, { x: 0, y: yWall, w: h.W, h: h.H - yWall })
+  // The far floor, back among the stacks, is in their shade.
+  gradient(bm, 0, h.W, yWall, h.floorLine - yWall, BLACK, s.night ? 0.5 : 0.4, 5)
+  nookFront(bm, h, C, s)
   aisles(bm, h, C, s)
-  P.hallFloor(paint, C, { x: 0, y: h.floorLine, w: h.W, h: h.H - h.floorLine })
-  // Shadows of the stacks on the floor, deep at the aisles' mouths.
-  bm.blend(0, h.floorLine, h.W, 2, BLACK, 0.18)
+  // Each stack's shadow on the floor at its foot.
+  for (const st of h.stacks) {
+    bm.blend(st.x - 3, h.floorLine, st.w + 6, 2, BLACK, 0.3)
+    bm.blend(st.x - 1, h.floorLine + 2, st.w + 2, 1, BLACK, 0.14)
+  }
   P.rug(paint, C, h.rug, { left: true, right: true })
 
   const texts: TextItem[] = []

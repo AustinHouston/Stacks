@@ -16,8 +16,10 @@ import { Bitmap } from './bitmap'
 import { BookBox, drawFlatBook, drawSpine, flatTexts, spineTexts } from './books'
 import { BookCard, CardActions } from './card'
 import { drawHall, Hall, layoutHall, onCartAt, stackAt, StackBox } from './hall'
+import { NIGHT } from './light'
 import { moveKeys, onCart, plural, signText, spineName, spineYear, stackGroups, StackSpec, UNSHELVED } from './order'
 import { clearToneCache, palette, resetPalette } from './palette'
+import { libraryPhase, onShelfPrefs, Phase } from './prefs'
 import { bookAt, dropSpot, drawRoom, layoutRoom, LIFT, Room, RoomBook } from './room'
 import { Box, contains, DrawState, outline, SCENE_MIN_H } from './scene'
 import { drawTexts, TextItem } from './text'
@@ -142,7 +144,9 @@ class ShelfView {
   private raccoon: Raccoon = NO_RACCOON
   private raccoonOn = localStorage.getItem(RACCOON_KEY) !== '0'
   private timer = 0
-  private night = false
+  /** The library's light: by the clock (day, dusk, night) unless the reader fixed it. The raccoon follows it. */
+  private phase: Phase = libraryPhase()
+  private raccoonNight: (on: boolean) => void = () => undefined
 
   private pendingArrivals = new Set<string>()
   private arrivals = new Map<string, number>()
@@ -186,8 +190,10 @@ class ShelfView {
     // The raccoon loads on its own, so the shelf works even if it can't.
     import('../raccoon')
       .then((m) => {
-        this.raccoon = m.createRaccoon(this.raccoonHost())
-        this.night = this.raccoon.night
+        const r = m.createRaccoon(this.raccoonHost())
+        this.raccoon = r
+        this.raccoonNight = (on) => r.setNight(on)
+        r.setNight(this.phase === 'night')
         this.geo = null
         this.cue('scene')
         this.invalidate('scene')
@@ -228,7 +234,16 @@ class ShelfView {
     watchRatio()
     // Not every way the ratio changes fires that event (DevTools device emulation doesn't), so also check
     // once a second while the shelves are shown: one comparison, nothing else.
-    setInterval(() => this.visible && devicePixelRatio !== this.dpr && this.invalidate('layout'), 1000)
+    // The same tick watches the clock, so the light turns to dusk and night while the shelves are open.
+    setInterval(() => {
+      if (!this.visible) return
+      if (devicePixelRatio !== this.dpr) this.invalidate('layout')
+      this.checkPhase()
+    }, 1000)
+    onShelfPrefs(() => {
+      this.checkPhase()
+      this.invalidate('scene')
+    })
     this.scroller.addEventListener('scroll', () => {
       this.hideTip()
       this.viewDirty = true
@@ -557,6 +572,15 @@ class ShelfView {
     requestAnimationFrame(() => (this.live.textContent = text))
   }
 
+  /** Follow the clock (or the reader's fixed choice): a new phase redraws the scene and tells the raccoon. */
+  private checkPhase(): void {
+    const p = libraryPhase()
+    if (p === this.phase) return
+    this.phase = p
+    this.raccoonNight(p === 'night')
+    this.invalidate('scene')
+  }
+
   private drawState(): DrawState {
     const store = this.host.store
     const searching = !!store.query.trim()
@@ -573,7 +597,8 @@ class ShelfView {
       dim: (it) => !this.matches(it),
       searching,
       hidden,
-      night: this.night,
+      night: this.phase === 'night',
+      dusk: this.phase === 'dusk',
       hover: this.hover,
       target: this.drag?.target && this.drag.target !== 'spot' ? this.drag.target : (this.fileTarget?.hover ?? null),
       hits,
@@ -589,6 +614,11 @@ class ShelfView {
     const C = palette()
     const s = this.drawState()
     this.texts = L.kind === 'hall' ? drawHall(bm, L, C, s) : L.kind === 'room' ? drawRoom(bm, L, C, s) : drawTriage(bm, L, C, s)
+    // Dusk: the low sun warms everything a little and the corners fall into shade.
+    if (s.dusk) {
+      bm.blend(0, 0, bm.w, bm.h, [255, 150, 70], 0.13)
+      bm.blend(0, 0, bm.w, bm.h, NIGHT, 0.06)
+    }
     bm.copyTo(this.sceneCtx)
     this.viewDirty = true
   }
@@ -1559,10 +1589,6 @@ class ShelfView {
     if (run && !this.timer) {
       this.timer = window.setInterval(() => {
         if (!this.L) return
-        if (this.raccoon.night !== this.night) {
-          this.night = this.raccoon.night
-          this.invalidate('scene')
-        }
         if (this.raccoon.tick(performance.now())) this.queueFrame()
       }, 125)
     } else if (!run && this.timer) {

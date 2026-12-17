@@ -199,6 +199,15 @@ function alone(): void {
   fig(r1, 'door small (30×60)', 38, 68, (p) => P.door(p, pal, { x: 4, y: 4, w: 30, h: 60 }, false))
   fig(r1, 'clock', 28, 28, (p) => P.decor(p, pal, { x: 4, y: 4, ...P.DECOR_SIZE.clock }, 'clock'))
   fig(r1, 'side table', P.DECOR_SIZE.sideTable.w + 8, P.DECOR_SIZE.sideTable.h + 8, (p) => P.decor(p, pal, { x: 4, y: 4, ...P.DECOR_SIZE.sideTable }, 'sideTable'))
+  for (const night of [false, true]) {
+    fig(r1, `fireplace ${night ? 'night' : 'day'}`, 160, 120, (p) => {
+      P.hallWall(p, pal, { x: 0, y: 0, w: 160, h: 106 }, night)
+      P.chimneyBreast(p, pal, { x: 32, y: 0, w: 96, h: 106 }, night)
+      P.hallFloor(p, pal, { x: 0, y: 106, w: 160, h: 14 })
+      P.chimneyBreast(p, pal, { x: 32, y: 0, w: 96, h: 106 }, night) // the hearth over the floor
+    })
+  }
+  fig(r1, 'coffee table', S_.coffeeTable.w + 8, S_.coffeeTable.h + 8, (p) => P.coffeeTable(p, pal, { x: 4, y: 4, ...S_.coffeeTable }, false))
   const ru = section('Upper wall: mouldings, frieze, lights, charts')
   for (const night of [false, true]) {
     fig(ru, `upper wall bands ${night ? 'night' : 'day'}`, 160, 48, (p) => {

@@ -34,6 +34,8 @@ export const SIZE = {
   chart: { w: 64, h: 50 }, // frame 64 × 46 under a 4 px hook and wire
   pendantLamp: { w: 26, h: 60 }, // the chain stretches with the height; the shade is the bottom 12 px
   wallSconce: { w: 16, h: 28 },
+  coffeeTable: { w: 28, h: 24 }, // a low round table with two cups of coffee
+  fireplace: { w: 66, h: 50 }, // the surround and mantel on a chimney breast; the hearth is 4 px more below
 } as const
 
 /** How far the lamp's light spills outside its box. It is dithered translucent light laid over whatever is
@@ -637,6 +639,255 @@ function sconce(p: Paint, t: Tones, cx: number, y: number): void {
 export function hallFloor(paint: Paint, pal: PixelPalette, b0: PropBox): void {
   const b = ib(b0)
   boards(clip(paint, b), tones(pal), b, 3)
+}
+
+// ---------- The fireplace nook ----------
+
+/** Where the fire is on a chimney breast drawn in `b` (for the light it casts). */
+export function fireBox(b0: PropBox): PropBox {
+  const b = ib(b0)
+  const cx = b.x + Math.floor(b.w / 2)
+  return { x: cx - 21, y: b.y + b.h - 31, w: 42, h: 31 }
+}
+
+/** A chimney breast standing out from the hall's wall, floor to cornice, with a fireplace at its foot: a carved
+ *  stone surround under an oak mantel (a clock, candles and a few books on it), logs burning in an arched
+ *  firebox, a stone hearth on the floor in front (4 px below the box). The fire always burns; at night its glow
+ *  reaches further. Draw it after the wall, before anything that stands in front of it. */
+export function chimneyBreast(paint: Paint, pal: PixelPalette, b0: PropBox, night: boolean): void {
+  const b = ib(b0)
+  const t = tones(pal, night)
+  const p = clip(paint, { x: b.x - 6, y: b.y, w: b.w + 12, h: b.h + 6 })
+  const base = b.y + b.h
+  const { x, w } = b
+  // The breast: plaster a shade lighter than the wall (it stands out into the light), its own cornice and
+  // wainscot, a lit left edge, its right side turned away in shadow and a soft shadow on the wall beside it.
+  const face = hex(mix(parse(t.wall), parse(t.wallHi), 0.5))
+  p(x, b.y, w, b.h, face)
+  const top = cornice(p, t, x - 2, w + 4, b.y)
+  const wh = Math.max(18, Math.min(34, Math.round(b.h * 0.2)))
+  const rail = base - wh
+  wainscot(p, t, x, w, rail, base)
+  p(x, top, 1, rail - top, t.wallHi)
+  p(x - 1, top, 1, rail - top, t.wallLo)
+  p(x + w - 3, top, 3, rail - top, t.wallLo)
+  p(x + w - 1, top, 1, rail - top, t.wallDeep)
+  p(x + w - 3, rail, 3, wh, t.woodDark)
+  p(x + w - 1, rail, 1, wh, t.woodDeep)
+  for (let yy = top; yy < rail; yy++) if (yy % 2 === 0) p(x + w, yy, 1, 1, t.wallLo)
+  // a moulded panel on the breast above the mantel, where a picture can hang
+  const px0 = x + 8
+  const pw = w - 16
+  const py0 = top + 8
+  const py1 = base - SIZE.fireplace.h - 6
+  if (py1 - py0 > 16) {
+    p(px0, py0, pw, 1, t.wallLo)
+    p(px0, py0, 1, py1 - py0, t.wallLo)
+    p(px0 + 1, py1 - 1, pw - 1, 1, t.wallHi)
+    p(px0 + pw - 1, py0 + 1, 1, py1 - py0 - 1, t.wallHi)
+  }
+
+  const cx = x + Math.floor(w / 2)
+  const FW = SIZE.fireplace.w
+  const sx = cx - FW / 2 // the surround
+  const sTop = base - SIZE.fireplace.h + 6 // under the mantel
+  // Stone, warmed by the firelight at night like everything else in the room.
+  const lit = (c: RGB): string => t.k(night ? (c.map((v, i) => Math.round(v * (t.dark ? [0.92, 0.86, 0.8] : [0.8, 0.68, 0.56])[i])) as RGB) : c)
+  const stone = lit(t.dark ? [150, 138, 124] : [204, 192, 172])
+  const stoneHi = lit(t.dark ? [176, 164, 148] : [228, 218, 200])
+  const stoneLo = lit(t.dark ? [110, 100, 92] : [164, 150, 130])
+  const stoneDeep = lit(t.dark ? [70, 62, 58] : [118, 104, 90])
+  // the surround: two jambs and a lintel with a keystone
+  p(sx, sTop, FW, base - sTop, stone)
+  p(sx, sTop, FW, 1, stoneHi)
+  p(sx, sTop, 1, base - sTop, stoneHi)
+  p(sx + FW - 1, sTop, 1, base - sTop, stoneDeep)
+  for (const jx of [sx + 3, sx + FW - 9]) {
+    // a fluted pilaster on each jamb
+    p(jx, sTop + 10, 6, base - sTop - 12, stoneLo)
+    p(jx + 1, sTop + 11, 4, base - sTop - 14, stone)
+    p(jx + 2, sTop + 12, 1, base - sTop - 16, stoneLo)
+    p(jx + 4, sTop + 12, 1, base - sTop - 16, stoneHi)
+    p(jx - 1, base - 3, 8, 3, stoneLo)
+    p(jx - 1, base - 3, 8, 1, stoneHi)
+  }
+  // the firebox: an arch with a dark, sooty inside
+  const fb = fireBox(b)
+  const soot = t.k([28, 20, 18])
+  const brick = t.k([66, 36, 30])
+  const brickLo = t.k([46, 26, 22])
+  fillArch(p, fb.x - 1, fb.y - 1, fb.w + 2, fb.h + 1, stoneDeep)
+  fillArch(p, fb.x, fb.y, fb.w, fb.h, soot)
+  const inside = (px: number, py: number): boolean => {
+    const s2 = archSpan(fb.w - 4, py - fb.y - 2)
+    return py >= fb.y + 2 && py < base && !!s2 && px >= fb.x + 2 + s2[0] && px < fb.x + 2 + s2[1]
+  }
+  // the back wall's bricks, staggered, darker where the soot climbs
+  runs(p, fb.x + 2, fb.y + 2, fb.w - 4, fb.h - 2, (px, py) => {
+    if (!inside(px, py)) return null
+    const row = Math.floor((base - py) / 3)
+    const joint = (base - py) % 3 === 0 || mod(px + (row % 2) * 4, 8) === 0
+    if (py < fb.y + 11) return joint && (base - py) % 3 === 0 ? brickLo : soot
+    return joint ? brickLo : brick
+  })
+  // keystone and the lintel's moulding over the arch
+  p(cx - 3, fb.y - 3, 6, 5, stoneHi)
+  p(cx - 2, fb.y - 2, 4, 3, stone)
+  p(cx + 2, fb.y - 2, 1, 4, stoneLo)
+  p(sx + 2, sTop + 3, FW - 4, 1, stoneLo)
+  p(sx + 2, sTop + 4, FW - 4, 1, stoneHi)
+  // andirons and logs
+  const grate = base - 5
+  const iron = t.k([36, 34, 38])
+  p(fb.x + 6, grate, fb.w - 12, 2, iron)
+  p(fb.x + 7, grate - 5, 2, 7, iron)
+  p(fb.x + fb.w - 9, grate - 5, 2, 7, iron)
+  p(fb.x + 6, grate - 6, 4, 1, t.brass)
+  p(fb.x + fb.w - 10, grate - 6, 4, 1, t.brass)
+  const bark = t.k([92, 58, 36])
+  const barkLo = t.k([60, 36, 24])
+  const endGrain = t.k([196, 150, 98])
+  p(fb.x + 9, grate - 4, fb.w - 18, 4, bark)
+  p(fb.x + 9, grate - 1, fb.w - 18, 1, barkLo)
+  p(fb.x + 9, grate - 4, 2, 4, endGrain)
+  p(fb.x + 12, grate - 7, fb.w - 22, 3, barkLo)
+  p(fb.x + 12, grate - 7, fb.w - 22, 1, bark)
+  p(fb.x + fb.w - 12, grate - 7, 2, 3, endGrain)
+  // flames: tongues of fire rising from the logs, hottest at the heart
+  const fire = [t.k([196, 64, 28]), t.k([234, 120, 36]), t.flame, t.flameCore]
+  const tongues = [
+    [-12, 9, 3],
+    [-7, 15, 4],
+    [-1, 19, 5],
+    [5, 14, 4],
+    [10, 10, 3],
+  ]
+  for (let layer = 0; layer < fire.length; layer++) {
+    for (const [dx, hgt, hw] of tongues) {
+      const hh = Math.round(hgt * (1 - layer * 0.24))
+      const ww = Math.max(1, hw - layer)
+      const fx = cx + dx
+      for (let i = 0; i < hh; i++) {
+        const f = i / hh
+        const half = Math.max(0, Math.round(ww * (1 - f * f)))
+        const lean = Math.round(Math.sin((i + dx) * 0.7) * f * 1.5)
+        p(fx - half + lean, grate - 5 - i + layer, half * 2 + 1, 1, fire[layer])
+      }
+    }
+  }
+  // embers glowing under the grate
+  for (let ex = fb.x + 5; ex < fb.x + fb.w - 5; ex++) {
+    const r = hash(ex, 41)
+    p(ex, base - 2, 1, 1, r < 0.3 ? t.flame : r < 0.7 ? fire[1] : fire[0])
+    if (r > 0.75) p(ex, base - 3, 1, 1, fire[0])
+  }
+  // the warmth on the stone round the opening
+  glow(p, cx, base - 12, 30, 18, night || t.dark ? 1 : 0.7, t.lightCore)
+
+  // the oak mantel shelf, on two corbels
+  const my = sTop - 5
+  p(sx - 4, my, FW + 8, 1, t.woodHi)
+  p(sx - 4, my + 1, FW + 8, 2, t.woodTop)
+  p(sx - 4, my + 3, FW + 8, 1, t.woodDark)
+  p(sx - 2, my + 4, FW + 4, 1, t.woodDeep)
+  for (const kx of [sx + 1, sx + FW - 5]) {
+    p(kx, my + 5, 4, 3, t.wood)
+    p(kx, my + 5, 4, 1, t.woodTop)
+    p(kx + 1, my + 8, 2, 1, t.woodDark)
+  }
+  // on the mantel: a brass carriage clock in the middle, a candle at each end, a few books
+  const clockY = my - 9
+  p(cx - 4, clockY, 8, 9, t.brassLo)
+  p(cx - 3, clockY, 6, 8, t.brass)
+  p(cx - 3, clockY, 6, 1, t.brassHi)
+  p(cx - 2, clockY + 2, 4, 4, t.card)
+  p(cx, clockY + 3, 1, 2, pal.ink)
+  p(cx - 1, clockY - 1, 2, 1, t.brassLo)
+  for (const cxx of [sx + 3, sx + FW - 6]) {
+    p(cxx - 1, my - 2, 5, 2, t.brassLo)
+    p(cxx, my - 2, 3, 1, t.brass)
+    p(cxx + 1, my - 9, 1, 7, t.brass)
+    p(cxx, my - 12, 3, 3, t.candle)
+    p(cxx + 2, my - 12, 1, 3, t.creamLo)
+    p(cxx + 1, my - 15, 1, 2, t.flame)
+    p(cxx + 1, my - 14, 1, 1, t.flameCore)
+    glow(p, cxx + 1.5, my - 15, night || t.dark ? 7 : 4, night || t.dark ? 6 : 3, 1, t.light)
+  }
+  const bkx = sx + 12
+  for (const [i, c, hh] of [
+    [0, [124, 54, 50], 10],
+    [1, [48, 68, 108], 12],
+    [2, [178, 140, 62], 9],
+    [3, [54, 96, 74], 11],
+  ] as [number, RGB, number][]) {
+    p(bkx + i * 3, my - hh, 3, hh, t.k(c))
+    p(bkx + i * 3, my - hh, 1, hh, t.k(mix(c, WHITE, 0.2)))
+    p(bkx + i * 3 + 1, my - hh + 2, 1, 1, t.gold)
+  }
+  // and a book lying on its side
+  p(sx + FW - 22, my - 3, 11, 3, t.k([100, 66, 106]))
+  p(sx + FW - 22, my - 3, 11, 1, t.k([130, 96, 136]))
+
+  // the hearth: a stone slab on the floor, its front edge toward you
+  const hx = sx - 6
+  const hw = FW + 12
+  p(hx, base, hw, 3, stoneLo)
+  p(hx, base, hw, 1, stoneHi)
+  p(hx + 1, base + 3, hw - 2, 1, stoneDeep)
+  for (let jx = hx + 14; jx < hx + hw - 4; jx += 16) p(jx, base + 1, 1, 2, stoneDeep)
+}
+
+/** A low round coffee table with two cups of coffee on saucers, steam rising. Stands on the box's bottom edge. */
+export function coffeeTable(paint: Paint, pal: PixelPalette, b0: PropBox, night: boolean): void {
+  const b = ib(b0)
+  const t = tones(pal, night)
+  const p = clip(paint, { x: b.x, y: b.y - 2, w: b.w, h: b.h + 2 })
+  const { x, w } = b
+  const floor = b.y + b.h
+  const topY = b.y + 12
+  // top, edge-on, and a turned pedestal on a cross foot
+  p(x, topY, w, 1, t.woodHi)
+  p(x, topY + 1, w, 1, t.woodTop)
+  p(x, topY + 2, w, 1, t.wood)
+  p(x + 1, topY + 3, w - 2, 1, t.woodDark)
+  p(x + 3, topY + 4, w - 6, 1, t.woodDeep)
+  const cx = x + Math.floor(w / 2)
+  for (let yy = topY + 5; yy < floor - 3; yy++) {
+    const hw = yy - topY < 7 ? 2 : 3
+    p(cx - hw, yy, hw * 2, 1, t.wood)
+    p(cx - hw, yy, 1, 1, t.woodTop)
+    p(cx + hw - 1, yy, 1, 1, t.woodDark)
+  }
+  p(cx - 9, floor - 3, 18, 2, t.wood)
+  p(cx - 9, floor - 3, 18, 1, t.woodTop)
+  p(cx - 10, floor - 1, 3, 1, t.woodDeep)
+  p(cx + 7, floor - 1, 3, 1, t.woodDeep)
+  // two cups on saucers: cream china, a blue band, dark coffee
+  const china = t.k([244, 238, 226])
+  const chinaLo = t.k([206, 198, 184])
+  const band = t.k([70, 100, 160])
+  const coffee = t.k([74, 44, 28])
+  const cup = (ux: number, flip: boolean): void => {
+    p(ux - 1, topY - 1, 9, 1, chinaLo)
+    p(ux, topY - 1, 7, 1, china)
+    p(ux + 1, topY - 6, 5, 5, china)
+    p(ux + 1, topY - 6, 5, 1, coffee)
+    p(ux + 1, topY - 4, 5, 1, band)
+    p(ux + 5, topY - 5, 1, 4, chinaLo)
+    const hx = flip ? ux - 1 : ux + 6
+    p(hx, topY - 5, 1, 1, china)
+    p(flip ? hx - 1 : hx + 1, topY - 4, 1, 2, china)
+    p(hx, topY - 2, 1, 1, chinaLo)
+  }
+  cup(x + 4, true)
+  cup(x + w - 11, false)
+  // a little plate with a biscuit between them
+  p(cx - 3, topY - 1, 6, 1, chinaLo)
+  p(cx - 2, topY - 2, 4, 1, t.k([206, 160, 96]))
+  // steam
+  const steam = night || t.dark ? 'rgba(255,240,220,0.5)' : 'rgba(255,255,255,0.75)'
+  for (const [dx, dy] of [[3, -8], [2, -9], [3, -10], [4, -11], [3, -12]]) p(x + 4 + dx, topY + dy, 1, 1, steam)
+  for (const [dx, dy] of [[3, -8], [4, -9], [3, -10], [2, -11]]) p(x + w - 11 + dx, topY + dy, 1, 1, steam)
 }
 
 // ---------- The rug ----------
