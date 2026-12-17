@@ -507,7 +507,7 @@ class ShelfView {
     const L = this.L
     if (!L) return
     const sc = this.scroller
-    sc.setAttribute('aria-label', L.kind === 'hall' ? 'Library hall' : L.kind === 'room' ? `${L.spec.name} room` : 'New arrivals')
+    sc.setAttribute('aria-label', L.kind === 'hall' ? 'Library hall' : L.kind === 'room' ? `${L.spec.name} shelf` : 'New arrivals')
     this.about.textContent = this.describe()
     const opts: [string, string][] = []
     const store = this.host.store
@@ -816,13 +816,14 @@ class ShelfView {
       const s = stackAt(L, x, y)
       return s && x >= s.x - 3 && x < s.x + s.w + 3 ? { kind: 'stack', stack: s } : null
     }
-    if (contains(L.door, x, y)) return { kind: 'door' }
     if (L.kind === 'room') {
       const b = bookAt(L, x, y, new Set(this.host.store.selection))
       if (b) return { kind: 'book', book: b }
-      if (contains(L.plaque, x, y)) return { kind: 'plaque' }
-      return null
+      // The stack's end takes you back; its card says whose stack it is (and a project's sign).
+      if (L.spec.project && contains(L.plaque, x, y)) return { kind: 'plaque' }
+      return contains(L.door, x, y) ? { kind: 'door' } : null
     }
+    if (contains(L.door, x, y)) return { kind: 'door' }
     const b = flatBookAt(L, x, y)
     if (b) return { kind: 'flat', book: b }
     const c = crateAt(L, x, y)
@@ -831,7 +832,7 @@ class ShelfView {
 
   private hoverId(h: Hit): string | null {
     if (!h) return null
-    if (h.kind === 'door') return 'door'
+    if (h.kind === 'door' || h.kind === 'plaque') return 'door'
     if (h.kind === 'cart') return 'cart'
     if (h.kind === 'stack') return `s${h.stack.index}`
     if (h.kind === 'crate') return `c:${h.crate.spec.id}`
@@ -951,7 +952,7 @@ class ShelfView {
         return
       }
       case 'plaque':
-        return
+        return this.go({ scene: 'hall' })
     }
   }
 
@@ -1241,6 +1242,7 @@ class ShelfView {
         line(signText(s.project))
         line(s.project.root, 'shelf-tip-path')
       } else line(plural(s.items.length, 'paper'), 'shelf-tip-muted')
+      line('Click to go back to the hall (Esc)', 'shelf-tip-muted')
     } else return this.hideTip()
     tip.hidden = false
     const r = this.root.getBoundingClientRect()
@@ -1514,12 +1516,11 @@ class ShelfView {
         height: L.H,
         floorY: L.floorY,
         planks: L.planks.map((p) => ({ x0: p.x0, x1: p.x1, y: p.y })),
-        bookcaseTops: L.cases.map((c) => ({ x0: c.x - 3, x1: c.x + c.w + 3, y: c.y })),
+        bookcaseTops: [{ x0: L.end.x - 3, x1: L.cases[L.cases.length - 1].x + L.cases[L.cases.length - 1].w + 3, y: L.caseTop }],
         cart: null,
         signs: L.spec.project ? [{ ...L.plaque, unpushed: (L.spec.project.sign.ahead ?? 0) > 0 }] : [],
-        door: { ...L.door },
+        door: null,
         rug: { x0: L.rug.x, x1: L.rug.x + L.rug.w },
-        lamp: { ...L.lamp },
         bookNear: (x, y) => {
           let plank: Room['planks'][number] | null = null
           let best = Infinity

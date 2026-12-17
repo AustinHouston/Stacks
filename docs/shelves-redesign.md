@@ -18,21 +18,22 @@ Shelves is a toolbar toggle; Table stays the default. Both Shelves levels fill t
 - Every collection gets a stack: Projects first, then Reading, each group under a hanging sign. One row; scroll sideways when there are many.
 - Each stack end shows the name (crisp app font), the paper count, and the git sign for projects.
 - Every stack is the same size; the count on its card says how big it is. Each collection has its own enamel colour.
-- Looking down each aisle you see books on one side only (one-point perspective); those shelves fill in as the collection grows.
+- Looking down each aisle you see books on one side only (one-point perspective): every stack shows the side that faces the middle of the hall, so where two sides face each other in the middle aisle, both show. Those shelves fill in as the collection grows. Each aisle's boards run back to where the stacks end.
 - Drag a book from the cart onto a stack end to file it there. Drop a PDF on a stack end to add it straight into that collection.
 - Search lights up stacks with hits and shows how many matched.
-- Click a stack end to enter that collection's room.
+- Click a stack end to look along that collection's shelf.
 
-### 2. Room: one collection, up close
+### 2. Shelf: one collection, up close
 
-- A cozy, lit room with bookcases along the walls; the same decor in every room. Project rooms show their git sign.
+- Not a separate room: the same stack, turned to show its long side, with its carved end (card, medallion or git sign, its wood and enamel) at the left. The enamel runs along the crown.
+- Behind it is the library's interior: the far side of a gothic nave. Clustered piers rise to capitals; the vault's ribs fan up from them to gilded bosses; pointed wall ribs frame stained-glass lancets with a rose, over a triforium and the arcade into the side aisle. The stack leaves the top third or more of the view to the nave, so the roof always shows; by day light slants in from the windows, at night the glass goes dark.
 - Spines are pixel books with the family name and year in the crisp app font (option C of the spine study). A name too long for the spine is cut with "…" (the full name is on the card). No author: the first word of the title. No year: "n.d.".
 - Order is by hand. It is saved in `collections.json`, so it syncs over git. New books go at the end of the last shelf. Existing collections start sorted by year, once. A paper in two collections keeps a separate place in each.
-- Drag a book within the room to move it; the order is saved. Drop a PDF on a shelf to add it at that spot.
+- Drag a book along the shelf to move it; the order is saved. Drop a PDF on a shelf to add it at that spot.
 - Click a book: it slides out and a card with its details and actions appears beside it, with "Open in inspector". Double-click opens the reader; Space peeks.
-- A big collection gets more bookcases; scroll sideways around the room.
+- A big collection gets a longer stack, section after section; scroll sideways along it.
 - Kept from before: reading ribbon, dusty spine (never opened), gold band (starred), outline book (no PDF).
-- Back out with the door on the left, Esc, or "Shelves › Name" in the toolbar.
+- Back out with the stack's end on the left, Esc, or "Shelves › Name" in the toolbar.
 - Right-click a book: Remove from collection (and the other item actions).
 
 ### 3. Triage room (opened from the cart)
@@ -43,7 +44,7 @@ Shelves is a toolbar toggle; Table stays the default. Both Shelves levels fill t
 
 ### 4. Raccoon
 
-- Lives in both the overview (rug, aisle) and the rooms, and follows you in.
+- Lives in both the hall (rug, aisle) and the shelf and triage views, and follows you in.
 - Drawn about one shelf tall.
 - Unchanged rules: never blocks a click, sits still with reduced motion, can be turned off.
 

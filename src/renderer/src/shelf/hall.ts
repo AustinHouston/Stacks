@@ -208,29 +208,60 @@ function sideFace(bm: Bitmap, h: Hall, s: StackBox, edge: number, vp: number, C:
   bm.blend(xf, yt, 1, yb - yt, mix(rgb(C.wood), deep, 0.5), 1)
 }
 
-/** The stack side you can see down one aisle, seen in one-point perspective from the middle of the hall: left
- *  of the middle you see the left-hand stack's side running back toward the right, and the mirror image right
- *  of it. The side stands in the room like the rest of the stack: the hall's wall and floor show around it. */
-function aisle(bm: Bitmap, h: Hall, g: Gap, C: ShelfPalette, s: DrawState): void {
-  // Beside the first and last stack there's no aisle: just the wall.
-  if (!g.left || !g.right) return
-  const left = (g.x0 + g.x1) / 2 < h.W / 2
-  const vp = left ? g.x1 - 2 : g.x0 + 2
-  const st = left ? g.left : g.right
-  const edge = left ? g.x0 : g.x1
-  const dim = s.searching && !(s.hits.get(String(st.spec.id)) ?? 0)
-  // The aisle's floor runs back along the foot of the side, in its shadow; then the side itself.
-  const floor = mix(rgb(C.floor), BLACK, 0.22)
-  const sFar = F / (F + st.depth)
-  const dir = edge < vp ? 1 : -1
-  for (let i = 0; ; i++) {
-    const x = edge + dir * i + (dir < 0 ? -1 : 0)
-    const sc = (x + 0.5 - vp) / (edge - vp)
-    if (sc < sFar - 0.02 || sc > 1.0001 || x < 0 || x >= bm.w) break
-    const yb = Math.round(h.eye + (h.floorLine - h.eye) * Math.max(sc, sFar))
-    if (sc >= sFar) bm.blend(x, yb, 1, h.floorLine - yb, floor, 1)
+/** The floor of an aisle, from the hall's front edge back to where the stacks end: boards running back toward
+ *  the vanishing point, darker with distance, so the side above it stands on something. */
+function aisleFloor(bm: Bitmap, h: Hall, g: Gap, vp: number, C: ShelfPalette): void {
+  const sFar = F / (F + DEPTH)
+  const yBack = Math.round(h.eye + (h.floorLine - h.eye) * sFar)
+  const base = rgb(C.floor)
+  const board = mix(base, rgb(C.woodDark), 0.25)
+  const seamC = mix(base, BLACK, 0.4)
+  const deep = mix(rgb(C.woodDark), BLACK, 0.5)
+  const BOARD = 7 // board width at the front edge
+  const x0 = Math.round(g.x0)
+  const x1 = Math.round(g.x1)
+  for (let y = yBack; y < h.floorLine; y++) {
+    const sc = (y + 0.5 - h.eye) / (h.floorLine - h.eye)
+    const z = F * (1 / sc - 1)
+    const fog = Math.min(0.62, 0.12 + (0.5 * z) / DEPTH)
+    const scNext = (y + 1.5 - h.eye) / (h.floorLine - h.eye)
+    const zNext = F * (1 / scNext - 1)
+    for (let x = x0; x < x1; x++) {
+      const u = vp + (x + 0.5 - vp) / sc // where this pixel's board is at the front edge
+      const uNext = vp + (x + 1.5 - vp) / sc
+      const k = Math.floor(u / BOARD)
+      let c = k & 1 ? board : base
+      if (Math.floor(uNext / BOARD) !== k) c = seamC
+      else {
+        const off = ((k * 37) % 24) / 24
+        if (Math.floor(z / 24 + off) !== Math.floor(zNext / 24 + off)) c = seamC
+      }
+      bm.blend(x, y, 1, 1, c, 1)
+      bm.blend(x, y, 1, 1, deep, fog)
+    }
   }
-  sideFace(bm, h, st, edge, vp, C, dim)
+  // Where the floor meets the far wall, in shadow.
+  bm.blend(x0, yBack - 1, x1 - x0, 2, BLACK, 0.3)
+}
+
+/** Each stack shows the side that faces the middle of the hall, down the aisle beside it, in one-point perspective:
+ *  left of the middle a stack shows its right side running back to the right, and the mirror image right of it.
+ *  Where two sides face each other across the aisle in the middle, both show, meeting at the aisle's centre.
+ *  The sides stand in the room like the rest of the stack: the hall's wall shows above the aisle floor. */
+function aisles(bm: Bitmap, h: Hall, C: ShelfPalette, s: DrawState): void {
+  const mid = h.W / 2
+  const dim = (st: StackBox): boolean => s.searching && !(s.hits.get(String(st.spec.id)) ?? 0)
+  for (const g of h.gaps) {
+    const L = g.left && g.left.x + g.left.w / 2 < mid ? g.left : null
+    const R = g.right && g.right.x + g.right.w / 2 >= mid ? g.right : null
+    if (!L && !R) continue
+    const centre = (g.x0 + g.x1) / 2
+    const vpL = R ? centre : g.x1 - 2
+    const vpR = L ? centre : g.x0 + 2
+    aisleFloor(bm, h, g, L ? vpL : vpR, C)
+    if (L) sideFace(bm, h, L, g.x0, vpL, C, dim(L))
+    if (R) sideFace(bm, h, R, g.x1, vpR, C, dim(R))
+  }
 }
 
 /** Enamel colours for each collection's band, finial and medallion: deep, library-like, distinct. */
@@ -238,7 +269,7 @@ const ENAMEL = ['#8e2f2b', '#2f5e45', '#2c4a7a', '#a8772a', '#2d6b6e', '#6a3a63'
 export const enamelOf = (look: number): string => ENAMEL[(look >>> 11) % ENAMEL.length]
 
 /** Wood tones a shade apart, so neighbouring stacks don't look stamped from one mould. */
-function woodFor(C: ShelfPalette, look: number): { wood: string; top: string; dark: string } {
+export function woodFor(C: ShelfPalette, look: number): { wood: string; top: string; dark: string } {
   const t = [0, 0.07, -0.05, 0.12][look % 4]
   const shift = (c: string): string => hex(t >= 0 ? mix(rgb(c), rgb(C.woodDark), t) : mix(rgb(c), rgb(C.woodTop), -t))
   return { wood: shift(C.wood), top: shift(C.woodTop), dark: C.woodDark }
@@ -290,7 +321,7 @@ export function initialOf(name: string): string {
   return name.match(/\p{L}/u)?.[0]?.toLocaleUpperCase() ?? '·'
 }
 
-function endPanel(bm: Bitmap, st: StackBox, C: ShelfPalette, s: DrawState): TextItem[] {
+export function endPanel(bm: Bitmap, st: StackBox, C: ShelfPalette, s: DrawState): TextItem[] {
   const hits = s.hits.get(String(st.spec.id)) ?? 0
   const dimmed = s.searching && !hits
   const paint = dimmed ? bm.paintDim : bm.paint
@@ -409,7 +440,7 @@ export function drawHall(bm: Bitmap, h: Hall, C: ShelfPalette, s: DrawState): Te
   P.hallWall(paint, C, { x: 0, y: 0, w: h.W, h: h.floorLine }, s.night)
   // Gloom gathers up toward the ceiling.
   gradient(bm, 0, h.W, 0, Math.min(90, h.top), BLACK, s.night ? 0.45 : 0.28, 5)
-  for (const g of h.gaps) aisle(bm, h, g, C, s)
+  aisles(bm, h, C, s)
   P.hallFloor(paint, C, { x: 0, y: h.floorLine, w: h.W, h: h.H - h.floorLine })
   // Shadows of the stacks on the floor, deep at the aisles' mouths.
   bm.blend(0, h.floorLine, h.W, 2, BLACK, 0.18)
