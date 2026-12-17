@@ -90,12 +90,15 @@ export function mockApi(): StacksApi {
     if (!it) throw new Error(`No item ${key}`)
     return it
   }
-  const added = (key: string, partial: Partial<Item>): AddResult => {
-    if (items.some((i) => i.key === key)) {
+  const added = (key: string, partial: Partial<Item>, collection?: string): AddResult => {
+    const have = items.find((i) => i.key === key)
+    if (have) {
+      if (collection && !have.collections.includes(collection)) have.collections.push(collection)
       fire({ type: 'duplicate', keys: [key] })
       return { ok: true, keys: [], duplicates: [key] }
     }
-    items.push({ key, type: 'article', title: key, authors: [], tags: [], collections: [], read: 'unread', added: new Date().toISOString(), inbox: true, ...partial })
+    const filed = collection && collections.some((c) => c.id === collection)
+    items.push({ key, type: 'article', title: key, authors: [], tags: [], collections: filed ? [collection] : [], read: 'unread', added: new Date().toISOString(), inbox: !filed, ...partial })
     fire({ type: 'added', keys: [key] })
     return { ok: true, keys: [key], duplicates: [] }
   }
@@ -108,15 +111,19 @@ export function mockApi(): StacksApi {
       fire({ type: 'changed', keys: [key] })
       return structuredClone(find(key))
     },
-    addFiles: async (paths) => {
-      const r = paths.map((p) => added(p.split('/').pop()!.replace(/\.\w+$/, '').toLowerCase().replace(/[^a-z0-9]+/g, ''), { title: p.split('/').pop()! }))
+    updateItems: async (keys, patch) => {
+      for (const k of keys) Object.assign(find(k), patch)
+      fire({ type: 'changed', keys })
+    },
+    addFiles: async (paths, opts) => {
+      const r = paths.map((p) => added(p.split('/').pop()!.replace(/\.\w+$/, '').toLowerCase().replace(/[^a-z0-9]+/g, ''), { title: p.split('/').pop()! }, opts?.collection))
       return { ok: true, keys: r.flatMap((x) => (x.ok ? x.keys : [])), duplicates: r.flatMap((x) => (x.ok ? x.duplicates : [])) }
     },
-    addText: async (text) => {
+    addText: async (text, opts) => {
       const t = text.trim()
       if (!t) return { ok: false, error: 'Paste a DOI, arXiv ID, URL or BibTeX.' }
       const doi = t.match(/10\.\d{4,9}\/\S+/)?.[0]
-      return added(`sample${Date.now() % 100000}`, { title: doi ? `Looked up ${doi}` : t.slice(0, 80), doi, authors: [{ family: 'Sample' }], year: 2026 })
+      return added(`sample${Date.now() % 100000}`, { title: doi ? `Looked up ${doi}` : t.slice(0, 80), doi, authors: [{ family: 'Sample' }], year: 2026 }, opts?.collection)
     },
     removeItems: async (keys) => {
       for (const k of keys) items.splice(items.findIndex((i) => i.key === k), 1)

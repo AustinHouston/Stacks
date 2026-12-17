@@ -1,8 +1,85 @@
-// STUB, owned by the library-core agent: registers an ipcMain.handle('stacks:<method>') for every
-// method in API_METHODS (src/shared/types.ts) and sends LibraryEvents to windows on 'stacks:event'.
-import { ipcMain } from 'electron'
-import { API_METHODS } from '../../shared/types'
+// The page's window.stacks calls, handled here: one ipcMain.handle('stacks:<method>') per
+// API_METHODS entry (src/shared/types.ts), and LibraryEvents sent to every window on 'stacks:event'.
+// This is the only library module that imports Electron.
+import { app, BrowserWindow, dialog, ipcMain, net, shell } from 'electron'
+import { join } from 'path'
+import { API_METHODS, type AddOptions, type ApiMethod, type LibraryEvent, type StacksApi } from '../../shared/types'
+import type { Fetch } from './lookup'
+import { Session } from './session'
+import type { Library } from './store'
+
+let session: Session | null = null
+
+function broadcast(e: LibraryEvent): void {
+  for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('stacks:event', e)
+}
+
+function getSession(): Session {
+  session ??= new Session({
+    settingsPath: join(app.getPath('userData'), 'stacks-settings.json'),
+    home: app.getPath('home'),
+    deps: { emit: broadcast, trash: (p) => shell.trashItem(p), fetch: net.fetch as unknown as Fetch }
+  })
+  return session
+}
+
+/** The open library, opening the last one first if the page hasn't yet. */
+async function ready(): Promise<Library> {
+  const s = getSession()
+  if (!s.lib) await s.open()
+  return s.current()
+}
+
+const str = (v: unknown): string => String(v ?? '')
+const strs = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : [])
+const addOpts = (v: unknown): AddOptions => (v && typeof v === 'object' && typeof (v as AddOptions).collection === 'string' ? { collection: (v as AddOptions).collection } : {})
+const obj = <T>(v: T): T => (v && typeof v === 'object' ? v : ({} as T))
+
+type Handlers = { [M in ApiMethod]: (...args: Parameters<StacksApi[M]>) => ReturnType<StacksApi[M]> }
+
+const handlers: Handlers = {
+  openLibrary: (root) => getSession().open(root ? str(root) : undefined),
+  chooseLibrary: async () => {
+    const win = BrowserWindow.getFocusedWindow()
+    const opts: Electron.OpenDialogOptions = {
+      title: 'Open or create a library',
+      buttonLabel: 'Use as library',
+      message: 'Choose a folder. If it isn’t a library yet, Stacks makes it one.',
+      properties: ['openDirectory', 'createDirectory']
+    }
+    const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+    if (r.canceled || !r.filePaths[0]) return null
+    return getSession().open(r.filePaths[0])
+  },
+  snapshot: () => getSession().snapshot(),
+  updateItem: async (key, patch) => (await ready()).updateItem(str(key), obj(patch)),
+  updateItems: async (keys, patch) => (await ready()).updateItems(strs(keys), obj(patch)),
+  addFiles: async (paths, opts) => (await ready()).addFiles(strs(paths), addOpts(opts)),
+  addText: async (text, opts) => (await ready()).addText(str(text).slice(0, 2_000_000), addOpts(opts)),
+  removeItems: async (keys) => (await ready()).removeItems(strs(keys)),
+  createCollection: async (name, parent, row) => (await ready()).createCollection(str(name), parent ? str(parent) : undefined, row ? str(row) : undefined),
+  updateCollection: async (id, patch) => (await ready()).updateCollection(str(id), obj(patch)),
+  deleteCollection: async (id) => (await ready()).deleteCollection(str(id)),
+  readPdf: async (key) => (await ready()).readPdf(str(key)),
+  getNotes: async (key) => (await ready()).getNotes(str(key)),
+  setNotes: async (key, md) => (await ready()).setNotes(str(key), str(md)),
+  getHighlights: async (key) => (await ready()).getHighlights(str(key)),
+  setHighlights: async (key, hs) => (await ready()).setHighlights(str(key), Array.isArray(hs) ? hs : []),
+  acceptProposal: async (keys) => (await ready()).acceptProposal(strs(keys)),
+  rejectProposal: async (keys) => (await ready()).rejectProposal(strs(keys)),
+  exportBibtex: async (keys) => (await ready()).exportBibtex(strs(keys)),
+  reveal: async (key) => {
+    const l = await ready()
+    if (key) shell.showItemInFolder(join(l.root, 'items', str(key)))
+    else await shell.openPath(l.root)
+  }
+}
 
 export function registerIpc(): void {
-  for (const m of API_METHODS) ipcMain.handle(`stacks:${m}`, () => Promise.reject(new Error(`${m} is not built yet`)))
+  for (const m of API_METHODS) {
+    const fn = handlers[m] as (...a: unknown[]) => Promise<unknown>
+    ipcMain.handle(`stacks:${m}`, (_e, ...args: unknown[]) => fn(...args))
+  }
+  // Write the index cache and stop watching when the app quits.
+  app.on('will-quit', () => void session?.close())
 }

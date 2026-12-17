@@ -1,0 +1,83 @@
+/* Quick peek (peek.ts): a Quick Look–style panel floating over the middle column. */
+.pk-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  padding: 18px 22px;
+  background: color-mix(in srgb, var(--bg) 30%, transparent);
+}
+.pk {
+  display: flex;
+  flex-direction: column;
+  width: min(760px, 100%);
+  min-height: 0;
+  overflow: hidden;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  box-shadow: 0 22px 60px rgb(0 0 0 / 0.28), 0 2px 8px rgb(0 0 0 / 0.12);
+  opacity: 0;
+  transform: scale(0.965);
+  transform-origin: 50% 45%;
+  transition: opacity 0.16s cubic-bezier(0.2, 0.8, 0.2, 1), transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.pk-scrim.in .pk { opacity: 1; transform: none; }
+.pk-scrim.out .pk { opacity: 0; transform: scale(0.98); transition-duration: 0.12s; }
+.pk-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 42px;
+  padding: 0 8px 0 14px;
+  border-bottom: 1px solid var(--border);
+}
+.pk-title { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
+.pk-title-t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pk-title-m { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pk-open {
+  height: 26px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--accentText);
+  font-weight: 500;
+}
+.pk-open:hover { background: color-mix(in srgb, var(--accent), black 10%); }
+.pk-close {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 26px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--muted);
+}
+.pk-close:hover { background: var(--panelAlt); color: var(--text); }
+.pk-body { flex: 1; min-height: 0; display: flex; }
+.pk-scroll { flex: 1; min-width: 0; }
+.pk-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 32px;
+  text-align: center;
+  color: var(--text);
+  background: var(--pdfBg);
+}
+.pk-empty > .rd-icon { width: 40px; height: 40px; stroke-width: 1; color: var(--muted); margin-bottom: 6px; }
+.pk-empty p { margin: 2px 0; max-width: 52ch; }
+.pk-muted { color: var(--muted); }
+.pk-empty a { color: var(--accent); text-decoration: none; }
+.pk-abstract { margin-top: 12px !important; color: var(--muted); font-size: 12px; line-height: 1.5; text-align: left; }
+
+@media (prefers-reduced-motion: reduce) {
+  .pk { transition: none; }
+}

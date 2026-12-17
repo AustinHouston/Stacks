@@ -44,6 +44,7 @@ export interface Item {
   added: string // ISO date-time
   read: ReadState
   lastPage?: number // where reading stopped (1-based)
+  lastOpened?: string // ISO date-time the reader last opened it (Recently read)
   opened?: boolean // ever opened in the reader
   starred?: boolean
   rating?: number // 0..5
@@ -125,7 +126,14 @@ export type LibraryEvent =
   | { type: 'collections' }
   | { type: 'reloaded' } // files changed on disk; take a new snapshot
 
-export type AddResult = { ok: true; keys: string[]; duplicates: string[] } | { ok: false; error: string }
+/** Where an add should go. With a collection, new items are filed there directly (not left in the Inbox),
+ *  and papers that were already in the library are added to it too. */
+export interface AddOptions {
+  collection?: string
+}
+
+/** `errors` lists the parts of a partly successful add that failed (one PDF of four, a lookup). */
+export type AddResult = { ok: true; keys: string[]; duplicates: string[]; errors?: string[] } | { ok: false; error: string }
 
 /** window.stacks. Every method is an IPC call named `stacks:<method>` (see src/preload/index.ts). */
 export interface StacksApi {
@@ -135,10 +143,12 @@ export interface StacksApi {
   chooseLibrary(): Promise<LibrarySnapshot | null>
   snapshot(): Promise<LibrarySnapshot>
   updateItem(key: string, patch: Partial<Omit<Item, 'key'>>): Promise<Item>
+  /** The same patch on many items, with one `changed` event. A null/undefined value deletes the field. */
+  updateItems(keys: string[], patch: Partial<Omit<Item, 'key'>>): Promise<void>
   /** Add PDFs (or .bib/.ris/EndNote XML/CSL JSON files) by absolute path. New items land in the Inbox. */
-  addFiles(paths: string[]): Promise<AddResult>
+  addFiles(paths: string[], opts?: AddOptions): Promise<AddResult>
   /** Add from a DOI, arXiv ID, URL, or pasted BibTeX/RIS text. */
-  addText(text: string): Promise<AddResult>
+  addText(text: string, opts?: AddOptions): Promise<AddResult>
   removeItems(keys: string[]): Promise<void>
   createCollection(name: string, parent?: string, row?: string): Promise<Collection>
   updateCollection(id: string, patch: Partial<Omit<Collection, 'id'>>): Promise<Collection>
@@ -161,7 +171,7 @@ export interface StacksApi {
 
 /** Method names forwarded over IPC; keep in step with StacksApi (pathForFile and onEvent are local). */
 export const API_METHODS = [
-  'openLibrary', 'chooseLibrary', 'snapshot', 'updateItem', 'addFiles', 'addText', 'removeItems',
+  'openLibrary', 'chooseLibrary', 'snapshot', 'updateItem', 'updateItems', 'addFiles', 'addText', 'removeItems',
   'createCollection', 'updateCollection', 'deleteCollection', 'readPdf', 'getNotes', 'setNotes',
   'getHighlights', 'setHighlights', 'acceptProposal', 'rejectProposal', 'exportBibtex', 'reveal'
 ] as const

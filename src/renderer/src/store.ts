@@ -19,6 +19,8 @@ export type StoreEvent = 'snapshot' | 'selection' | 'filter' | 'view' | 'library
 
 export class Store {
   snap: LibrarySnapshot | null = null
+  /** The main library's snapshot, kept while a project library is open, so the sidebar and shelf can list them all. */
+  main: LibrarySnapshot | null = null
   selection: string[] = [] // item keys, in the order selected; the last is the "current" one
   source: Source = { kind: 'all' }
   query = ''
@@ -48,6 +50,7 @@ export class Store {
 
   setSnapshot(snap: LibrarySnapshot): void {
     this.snap = snap
+    if (snap.library.kind === 'main') this.main = snap
     const keys = new Set(snap.items.map((i) => i.key))
     this.selection = this.selection.filter((k) => keys.has(k))
     this.emit('snapshot')
@@ -95,7 +98,7 @@ export class Store {
       case 'unread':
         return items.filter((i) => i.read === 'unread' && !i.proposedBy)
       case 'recent':
-        return items.filter((i) => i.read !== 'unread').sort((a, b) => (b.lastPage ?? 0) - (a.lastPage ?? 0))
+        return items.filter((i) => i.lastOpened).sort((a, b) => b.lastOpened!.localeCompare(a.lastOpened!))
       case 'collection':
         return items.filter((i) => i.collections.includes(s.id))
       case 'tag':

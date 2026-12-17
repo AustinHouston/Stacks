@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Stacks reader lab</title>
+    <style>
+      html, body { height: 100%; margin: 0; font: 13px/1.4 system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }
+      body { display: grid; grid-template-rows: auto 1fr; }
+      #lab-bar { display: flex; gap: 6px; padding: 6px; align-items: center; flex-wrap: wrap; border-bottom: 1px solid var(--border); background: var(--panel); }
+      #middle { position: relative; min-height: 0; }
+      #view-reader { position: absolute; inset: 0; }
+    </style>
+  </head>
+  <body>
+    <div id="lab-bar"></div>
+    <section id="middle"><div id="view-reader"></div></section>
+    <script type="module" src="./src/reader/lab.ts"></script>
+  </body>
+</html>

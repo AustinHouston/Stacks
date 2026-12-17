@@ -1,0 +1,47 @@
+/* The Shelf view: a pixel-art canvas that scrolls, a tooltip, and a small control cluster. */
+.shelf-root { position: absolute; inset: 0; overflow: hidden; background: var(--bg); }
+.shelf-scroller { position: absolute; inset: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
+.shelf-canvas {
+  position: sticky; top: 0; display: block;
+  image-rendering: pixelated; image-rendering: crisp-edges;
+  touch-action: none; outline: none;
+}
+.shelf-canvas.dragging { cursor: grabbing !important; }
+.shelf-spacer { width: 1px; }
+
+.shelf-tip {
+  position: absolute; left: 0; top: 0; z-index: 5; pointer-events: none;
+  max-width: 300px; padding: 6px 9px; border-radius: 6px;
+  background: var(--panel); color: var(--text); border: 1px solid var(--border);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.14);
+  font-size: 12px; line-height: 1.35;
+}
+.shelf-tip > div + div { margin-top: 2px; }
+.shelf-tip-title { font-weight: 600; text-wrap: balance; }
+.shelf-tip-muted { color: var(--muted); }
+.shelf-tip-path { color: var(--muted); font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 11px; overflow-wrap: anywhere; }
+
+.shelf-empty {
+  position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%);
+  max-width: 320px; padding: 10px 14px; border-radius: 6px; text-align: center;
+  background: var(--panel); color: var(--muted); border: 1px solid var(--border);
+}
+
+.shelf-controls {
+  position: absolute; right: 12px; bottom: 12px; z-index: 4;
+  display: flex; align-items: center; gap: 2px; padding: 3px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 7px;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.08);
+}
+.shelf-btn {
+  display: inline-grid; place-items: center; width: 26px; height: 24px; padding: 0;
+  border: 0; border-radius: 5px; background: none; color: var(--text); cursor: pointer;
+}
+.shelf-btn:hover:not(:disabled) { background: var(--panelAlt); }
+.shelf-btn:disabled { color: var(--muted); opacity: 0.5; cursor: default; }
+.shelf-btn svg path { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+.shelf-btn svg rect { fill: currentColor; }
+.shelf-raccoon[aria-pressed='false'] { color: var(--muted); opacity: 0.55; }
+.shelf-raccoon[aria-pressed='true'] { color: var(--text); }
+.shelf-sep { width: 1px; height: 16px; margin: 0 3px; background: var(--border); }
+.shelf-zoom { min-width: 28px; text-align: center; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }

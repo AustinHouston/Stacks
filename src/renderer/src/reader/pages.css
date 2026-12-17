@@ -1,0 +1,280 @@
+/* The page column (pages.ts), its text layer, and what sits on the pages: marks, search hits, the
+   mark popover and the selection bubble (marks.ts). Shared by the reader and the quick peek. */
+
+:root {
+  /* Highlight colours, as in Preview: yellow, green, blue, pink, purple. Drawn with multiply on paper. */
+  --hl0: #ffe14d;
+  --hl1: #9be89b;
+  --hl2: #9ccbff;
+  --hl3: #ffadcb;
+  --hl4: #d2b6ff;
+}
+
+.rd-scroll {
+  position: relative;
+  overflow: auto;
+  background: var(--pdfBg);
+  outline: none;
+  overscroll-behavior: contain;
+}
+.rd-pages {
+  box-sizing: border-box;
+  width: max-content;
+  min-width: 100%;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
+}
+.rd-row { display: flex; gap: 12px; }
+
+.rd-page {
+  position: relative;
+  flex: none;
+  width: round(down, var(--total-scale-factor) * var(--pw), 1px);
+  height: round(down, var(--total-scale-factor) * var(--ph), 1px);
+  background: #fff;
+  box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.1), 0 1px 3px rgb(0 0 0 / 0.14);
+}
+.rd-page > canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* Dark pages in dark themes: invert the paper but turn hues back, so figures keep their colours;
+   0.9 rather than 1 keeps the page off pure black and the text off pure white. */
+.rd-invert .rd-page { background: #1a1a1a; box-shadow: 0 0 0 0.5px rgb(255 255 255 / 0.08); }
+.rd-invert .rd-page > canvas,
+.rd-invert .rd-thumb-img canvas { filter: invert(0.9) hue-rotate(180deg); }
+
+/* pdf.js's text layer (from pdfjs-dist/web/pdf_viewer.css, trimmed): invisible, selectable text. */
+.textLayer {
+  color-scheme: only light;
+  position: absolute;
+  text-align: initial;
+  inset: 0;
+  overflow: clip;
+  opacity: 1;
+  line-height: 1;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  caret-color: CanvasText;
+  z-index: 1;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+.textLayer :is(span, br) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+  user-select: text;
+}
+.textLayer > :not(.markedContent),
+.textLayer .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1;
+  --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+.textLayer .markedContent { display: contents; }
+.textLayer span[role='img'] { user-select: none; cursor: default; }
+.textLayer ::selection { background: color-mix(in srgb, var(--accent) 32%, transparent); color: transparent; }
+.textLayer br::selection { background: transparent; }
+.textLayer .endOfContent {
+  display: block;
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: 0;
+  cursor: default;
+  user-select: none;
+}
+.textLayer.selecting .endOfContent { top: 0; }
+
+/* With a text tool on, the selection already shows the colour it will become. */
+.rd-tool-highlight .textLayer ::selection { background: color-mix(in srgb, var(--hl-cur, var(--hl0)) 70%, transparent); }
+.rd-tool-underline .textLayer ::selection,
+.rd-tool-strike .textLayer ::selection { background: color-mix(in srgb, var(--hl-cur, var(--hl0)) 40%, transparent); }
+.rd-tool-box .textLayer,
+.rd-tool-note .textLayer { pointer-events: none; }
+.rd-tool-box .rd-page { cursor: crosshair; }
+.rd-tool-note .rd-page { cursor: cell; }
+.rd-over-mark .textLayer span { cursor: pointer; }
+
+/* ---------- Layers over the page ----------
+   The layers make no stacking context (no z-index), so highlights blend (multiply) straight onto the
+   page's canvas under the transparent text layer; what must take clicks (pins, boxes, the popover)
+   lifts itself above the text layer with its own z-index. */
+.rd-layer { position: absolute; inset: 0; pointer-events: none; }
+
+.rd-mk { position: absolute; box-sizing: border-box; --s: color-mix(in oklab, var(--c), black 38%); }
+.rd-mk-highlight { background: var(--c); mix-blend-mode: multiply; border-radius: 1.5px; }
+.rd-mk-underline { border-bottom: max(1.5px, 0.09em) solid var(--s); }
+.rd-mk-strike {
+  background: linear-gradient(transparent calc(52% - 0.75px), var(--s) calc(52% - 0.75px), var(--s) calc(52% + 0.75px), transparent calc(52% + 0.75px));
+}
+.rd-mk-box {
+  border: 2px solid var(--s);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--c) 14%, transparent);
+  pointer-events: auto;
+  cursor: pointer;
+  z-index: 4;
+}
+.rd-mk-box.drawing { pointer-events: none; border-style: dashed; }
+.rd-mk-note {
+  width: 22px;
+  height: 22px;
+  margin: -11px 0 0 -11px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--s);
+  border-radius: 5px;
+  background: var(--c);
+  color: color-mix(in oklab, var(--c), black 70%);
+  pointer-events: auto;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.2);
+  z-index: 5;
+}
+.rd-mk-note .rd-icon { width: 14px; height: 14px; }
+.rd-mk-notetab {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  margin: -3px 0 0 -2px;
+  padding: 0;
+  border: 1px solid var(--s);
+  border-radius: 50%;
+  background: var(--c);
+  pointer-events: auto;
+  cursor: pointer;
+  z-index: 5;
+}
+
+/* An agent's proposal: dashed until kept. */
+.rd-mk.proposed { mix-blend-mode: normal; background: color-mix(in srgb, var(--c) 30%, transparent); outline: 1.5px dashed var(--s); outline-offset: 0; }
+.rd-mk-underline.proposed, .rd-mk-strike.proposed { background: none; outline: 0; border-bottom-style: dashed; }
+
+.rd-mk-highlight.active { background: color-mix(in oklab, var(--c), black 14%); }
+.rd-mk-underline.active, .rd-mk-strike.active { background-color: color-mix(in srgb, var(--c) 35%, transparent); }
+.rd-mk-box.active, .rd-mk-note.active { outline: 2px solid var(--accent); outline-offset: 1px; }
+.rd-mk.pulse { animation: rd-pulse 0.9s cubic-bezier(0.2, 0.8, 0.2, 1); }
+@keyframes rd-pulse {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent); }
+  100% { box-shadow: 0 0 0 10px transparent; }
+}
+
+/* On dark pages a multiply highlight would vanish; lighten the paper under it instead. */
+.rd-invert .rd-mk-highlight { mix-blend-mode: screen; background: color-mix(in srgb, var(--c) 55%, black); }
+.rd-invert .rd-mk { --s: var(--c); }
+.rd-invert .rd-mk-box { background: color-mix(in srgb, var(--c) 10%, transparent); }
+
+.rd-hit { position: absolute; border-radius: 2px; background: rgb(255 170 0 / 0.38); mix-blend-mode: multiply; }
+.rd-hit.cur { background: rgb(255 150 0 / 0.6); outline: 2px solid rgb(230 130 0); outline-offset: 1px; }
+.rd-invert .rd-hit { mix-blend-mode: screen; background: rgb(150 95 0 / 0.8); }
+
+/* ---------- Mark popover and selection bubble ---------- */
+.rd-pop, .rd-bubble {
+  position: absolute;
+  z-index: 30;
+  pointer-events: auto;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  box-shadow: 0 10px 28px rgb(0 0 0 / 0.18), 0 1px 3px rgb(0 0 0 / 0.12);
+  font: 12px/1.35 system-ui, -apple-system, 'Segoe UI', sans-serif;
+  cursor: default;
+}
+.rd-pop {
+  width: 272px;
+  border-radius: 9px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  animation: rd-pop-in 0.14s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes rd-pop-in { from { opacity: 0; transform: translateY(-3px); } }
+.rd-pop-row { display: flex; align-items: center; gap: 6px; }
+.rd-pop-sep { width: 1px; align-self: stretch; background: var(--border); margin: 2px 2px; }
+.rd-pop textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  max-height: 180px;
+  resize: vertical;
+  padding: 6px 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  field-sizing: content;
+}
+.rd-pop textarea:focus { outline: none; border-color: var(--accent); }
+.rd-pop button:not(.rd-swatch), .rd-bubble button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  white-space: nowrap;
+}
+.rd-pop button:not(.rd-swatch):hover, .rd-bubble button:hover { background: var(--panelAlt); }
+.rd-pop .rd-icon, .rd-bubble .rd-icon { width: 14px; height: 14px; }
+.rd-pop-actions [data-act='delete'] { color: var(--muted); }
+.rd-pop-actions [data-act='delete']:hover { color: var(--error); }
+.rd-pop-proposed {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 0 8px;
+  border-bottom: 1px solid var(--border);
+}
+.rd-pop-proposed span { flex: 1; color: var(--muted); }
+.rd-pop-proposed button.primary { background: var(--accent); color: var(--accentText); }
+.rd-pop-proposed button.primary:hover { background: color-mix(in srgb, var(--accent), black 10%); }
+.rd-kinds { display: flex; gap: 1px; }
+.rd-kinds button { width: 26px; padding: 0; justify-content: center; color: var(--muted); }
+.rd-kinds button[aria-checked='true'] { background: var(--panelAlt); color: var(--text); }
+
+.rd-bubble { display: flex; gap: 1px; padding: 3px; border-radius: 8px; animation: rd-pop-in 0.12s cubic-bezier(0.2, 0.8, 0.2, 1); }
+
+.rd-swatches { display: flex; align-items: center; gap: 6px; }
+.rd-swatch {
+  flex: none;
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid color-mix(in oklab, var(--c), black 25%);
+  background: var(--c);
+}
+.rd-pop .rd-swatch, .rd-markup .rd-swatch { width: 18px; height: 18px; }
+.rd-swatch[aria-checked='true'] { box-shadow: 0 0 0 2px var(--panel), 0 0 0 3.5px var(--text); }
+.rd-bubble .rd-swatch { width: 12px; height: 12px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .rd-pop, .rd-bubble, .rd-mk.pulse { animation: none; }
+}

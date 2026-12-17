@@ -9,8 +9,15 @@ export interface AppHost {
   store: Store
   /** Open an item's PDF in the reader (full middle column). */
   openReader(key: string): void
+  /** Close the reader and go back to the list view (table or shelves) it came from. */
+  closeReader(): void
   /** Quick Look–style peek at an item's PDF over the current view (spacebar). Toggles. */
   peek(key: string): void
+  /** Add files by absolute path (a drop), into a collection when given, else to New arrivals. Reports in the status bar
+   *  and selects what was added, so the filled-in citation shows in the inspector. */
+  addFiles(paths: string[], collection?: string): Promise<void>
+  /** While files are dragged over the window: name the collection the drop would go to (null = New arrivals). */
+  dropHint(collectionName: string | null): void
   /** Show a short message in the status bar. */
   status(text: string): void
 }

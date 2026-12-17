@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws:"
+    />
+    <title>Raccoon lab</title>
+    <style>
+      body { margin: 0; font: 13px/1.4 -apple-system, BlinkMacSystemFont, sans-serif; background: #1b1720; color: #e9e2d8; }
+      #stage { display: block; image-rendering: pixelated; margin: 12px; cursor: default; }
+      .bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 12px; }
+      .bar b { width: 86px; font-weight: 600; color: #b9aec4; }
+      button { font: inherit; background: #2e2836; color: #e9e2d8; border: 1px solid #4a4256; border-radius: 5px; padding: 3px 9px; cursor: pointer; }
+      button[aria-pressed='true'] { background: #cc4a3c; border-color: #cc4a3c; }
+      #doing { margin: 6px 12px; color: #f6c63c; font-family: ui-monospace, monospace; }
+      body.shot .bar, body.shot #doing { display: none; }
+      body.shot #stage { margin: 0; }
+    </style>
+  </head>
+  <body>
+    <canvas id="stage"></canvas>
+    <div id="doing"></div>
+    <div class="bar" id="bits"><b>Idle bits</b></div>
+    <div class="bar" id="reactions"><b>Reactions</b></div>
+    <div class="bar" id="options"><b>Options</b></div>
+    <script type="module" src="./src/raccoon/lab.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,66 @@
+/* Quick add: a compact toolbar button and a small popover under it. */
+.stk-qa-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 10px 0 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.stk-qa-btn:hover { background: var(--panelAlt); }
+.stk-qa-btn[aria-expanded='true'] { background: color-mix(in srgb, var(--accent) 14%, var(--panel)); border-color: var(--accent); }
+.stk-qa-btn .ico { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
+
+.stk-qa-pop {
+  position: fixed;
+  z-index: 900;
+  width: 380px;
+  padding: 10px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.22);
+  font-size: 13px;
+}
+.stk-qa-row { display: flex; align-items: flex-start; gap: 6px; }
+.stk-qa-input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  line-height: 16px;
+  resize: none;
+  outline: none;
+}
+.stk-qa-input:focus { border-color: var(--accent); }
+.stk-qa-input::placeholder { color: var(--muted); }
+.stk-qa-go {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--accentText);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.stk-qa-go:hover:not(:disabled) { filter: brightness(1.08); }
+.stk-qa-go:disabled { opacity: 0.7; cursor: default; }
+.stk-qa-result { font-size: 12px; color: var(--text); }
+.stk-qa-result:not(:empty) { margin-top: 8px; }
+.stk-qa-result.error { color: var(--error); }
+.stk-qa-result.busy { color: var(--muted); }
+.stk-qa-show { padding: 0 4px; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
+.stk-qa-show:hover { text-decoration: underline; text-underline-offset: 2px; }
+.stk-qa-hint { margin-top: 8px; font-size: 11px; color: var(--muted); }
