@@ -342,6 +342,8 @@ async function main() {
   }
   // (a) on the room's shelf, between its 2nd and 3rd books
   let before = disk.keys()
+  await waitFor(`__shelf.L?.kind === 'room' && !__shelf.layoutDirty && __shelf.L.books.length >= 3`)
+  await evaluate(`__e2e.frames()`)
   const spot = await evaluate(`(() => { const B = __shelf.L.books; return __e2e.at((B[1].x + B[1].w + B[2].x) / 2, B[1].y + B[1].h / 2) })()`)
   await io.drop(spot, [pdfs[0].path])
   let r = await added(before)
@@ -370,7 +372,8 @@ async function main() {
   check('a PDF dropped on the cart lands in New arrivals', /Added 1 paper to New arrivals/.test(r.status) && !!k4 && disk.item(k4).inbox === true && disk.item(k4).collections.length === 0, r.status)
 
   step('4. Filing')
-  await waitFor(`__shelf.L?.kind === 'hall' && __shelf.L.cart.books.some(b => b.item.key === 'new0')`)
+  await waitFor(`__shelf.L?.kind === 'hall' && !__shelf.layoutDirty && __shelf.L.cart.books.some(b => b.item.key === 'new0')`)
+  await evaluate(`__e2e.frames()`)
   await io.drag(await evaluate(`__e2e.mid(__shelf.L.cart.books.find(b => b.item.key === 'new0'))`), await evaluate(`__e2e.stack('Optics')`), 24)
   await waitFor(`/Filed/.test(__e2e.status())`)
   await sleep(300)

@@ -8,7 +8,8 @@ import { StacksApi } from '../../shared/types'
 import { AppHost } from './contracts'
 import { mockApi } from './mock-api'
 import { Store, View } from './store'
-import { applyTheme, SYSTEM, THEMES, themeChoice } from './theme'
+import { applyTheme } from './theme'
+import { mountThemePicker } from './ui/theme-picker'
 import { inspector, quickAdd, sidebar, table } from './table'
 import { openCollection } from './table/quick-add'
 import { shelf } from './shelf'
@@ -22,16 +23,8 @@ const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) 
 // Before the picker existed, the first run saved the system's theme as if chosen; start those over on System.
 if (!localStorage.getItem('stacks.themePicked')) localStorage.removeItem('stacks.theme')
 applyTheme(localStorage.getItem('stacks.theme') ?? undefined)
-// Theme picker in the status bar: System follows the system's light or dark setting.
-{
-  const pick = document.getElementById('theme-pick') as HTMLSelectElement
-  for (const name of [SYSTEM, ...THEMES.map((t) => t.name)]) pick.add(new Option(name === SYSTEM ? 'System theme' : name, name))
-  pick.value = themeChoice()
-  pick.onchange = () => {
-    localStorage.setItem('stacks.themePicked', '1')
-    applyTheme(pick.value)
-  }
-}
+// Theme picker in the status bar: swatches of each theme, plus Match system.
+mountThemePicker(document.getElementById('theme-btn') as HTMLButtonElement)
 
 let lastList: Exclude<View, 'reader'> = (localStorage.getItem('stacks.view') as 'table' | 'shelves') === 'shelves' ? 'shelves' : 'table'
 let statusTimer = 0

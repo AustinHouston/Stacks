@@ -111,7 +111,7 @@ export const sidebar: Mountable = {
       }
 
       // ---- Smart collections
-      const smart = section('Smart')
+      const smart = section('Smart', 'smart')
       smart.append(row({ kind: 'smart', id: 'starred' }, 'star', 'Starred', { n: count((i) => !!i.starred) }))
       const noPdf = count((i) => !i.pdf)
       if (noPdf) smart.append(row({ kind: 'smart', id: 'no-pdf' }, 'nopdf', 'No PDF', { n: noPdf }))
@@ -133,7 +133,7 @@ export const sidebar: Mountable = {
       }
 
       // ---- Libraries
-      const libs = section('Libraries')
+      const libs = section('Libraries', 'libs')
       const main = mainLib ?? { info: snap.library, projects: snap.projects }
       for (const info of [main.info, ...main.projects]) libs.append(libraryRow(info, info.root === snap.library.root))
 
@@ -151,6 +151,7 @@ export const sidebar: Mountable = {
     // ---------- Building blocks
     function section(title: string | null, id?: string, onAdd?: () => void): HTMLElement {
       const wrap = h('div.stk-side-sec')
+      if (id) wrap.dataset.sec = id
       const body = h('div.stk-side-body', { role: 'group', 'aria-label': title ?? 'Library' })
       if (title) {
         const head = h('div.stk-side-head', null, h('span', null, title))
