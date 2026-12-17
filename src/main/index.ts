@@ -1,6 +1,11 @@
-import { app, BrowserWindow, shell } from 'electron'
+import { app, BrowserWindow, nativeImage, shell } from 'electron'
 import { join } from 'path'
 import { registerIpc } from './library/ipc'
+
+// The app icon (scripts/make-icon.mjs draws it). out/main/index.js → ../../build/icon.png. A copy of the app
+// without build/ (the e2e run) just keeps Electron's icon.
+const icon = nativeImage.createFromPath(join(__dirname, '../../build/icon.png'))
+const ICON = icon.isEmpty() ? undefined : icon
 
 function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
@@ -9,6 +14,7 @@ function createWindow(): BrowserWindow {
     minWidth: 800,
     minHeight: 480,
     title: 'Stacks',
+    icon: ICON,
     show: false,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -29,6 +35,8 @@ function createWindow(): BrowserWindow {
 
 app.whenReady().then(() => {
   registerIpc()
+  // Unpackaged, macOS shows Electron's own icon in the Dock unless told otherwise.
+  if (process.platform === 'darwin' && ICON) app.dock?.setIcon(ICON)
   createWindow()
   app.on('activate', () => {
     if (!BrowserWindow.getAllWindows().length) createWindow()
