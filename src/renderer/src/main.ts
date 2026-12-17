@@ -265,20 +265,32 @@ const PANELS = {
   inspector: { cls: 'no-inspector', btn: 'toggle-inspector', name: 'details', keys: '⌥⌘I' }
 } as const
 type Panel = keyof typeof PANELS
-function setPanel(p: Panel, show: boolean): void {
+/** Below this window width the details panel starts hidden, so the table keeps room for authors and years. */
+const NARROW = 1000
+// Only a choice the user made (button or shortcut) is remembered; until then the window's width decides.
+const picked = (p: Panel): string | null => localStorage.getItem(`stacks.panelPick.${p}`)
+function setPanel(p: Panel, show: boolean, remember = true): void {
   const { cls, btn, name, keys } = PANELS[p]
   document.body.classList.toggle(cls, !show)
   const b = $(btn)
   b.setAttribute('aria-expanded', String(show))
   b.setAttribute('aria-label', `${show ? 'Hide' : 'Show'} ${name}`)
   b.title = `${show ? 'Hide' : 'Show'} ${name} (${keys})`
-  localStorage.setItem(`stacks.panel.${p}`, show ? '1' : '0')
+  if (remember) localStorage.setItem(`stacks.panelPick.${p}`, show ? '1' : '0')
 }
 const panelShown = (p: Panel): boolean => !document.body.classList.contains(PANELS[p].cls)
-for (const p of Object.keys(PANELS) as Panel[]) {
-  setPanel(p, localStorage.getItem(`stacks.panel.${p}`) !== '0')
-  $(PANELS[p].btn).onclick = () => setPanel(p, !panelShown(p))
+const panelDefault = (p: Panel): boolean => p === 'sidebar' || window.innerWidth >= NARROW
+function applyPanels(): void {
+  for (const p of Object.keys(PANELS) as Panel[]) {
+    const pick = picked(p)
+    setPanel(p, pick === null ? panelDefault(p) : pick === '1', false)
+  }
 }
+applyPanels()
+window.addEventListener('resize', () => {
+  for (const p of Object.keys(PANELS) as Panel[]) if (picked(p) === null && panelShown(p) !== panelDefault(p)) setPanel(p, panelDefault(p), false)
+})
+for (const p of Object.keys(PANELS) as Panel[]) $(PANELS[p].btn).onclick = () => setPanel(p, !panelShown(p))
 $('shortcuts-btn').onclick = () => showShortcuts()
 
 window.addEventListener('keydown', (e) => {

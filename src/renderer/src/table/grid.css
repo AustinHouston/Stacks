@@ -144,6 +144,11 @@ body.stk-resizing, body.stk-resizing * { cursor: col-resize !important; }
 .stk-mark.retracted { color: var(--error); border-color: color-mix(in srgb, var(--error) 45%, transparent); }
 .stk-mark.unverified { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 45%, transparent); }
 .stk-grid-row.sel .stk-mark { color: var(--text); }
+/* In a narrow table the guessed-details chip shortens to the shelf's "?" slip; its title still explains it. */
+.stk-mark-short { display: none; font-weight: 600; }
+.stk-grid[data-narrow] .stk-mark.unverified { position: relative; padding: 0; width: 16px; text-align: center; }
+.stk-grid[data-narrow] .stk-mark.unverified .stk-mark-long { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.stk-grid[data-narrow] .stk-mark.unverified .stk-mark-short { display: inline; }
 .stk-grid-row.proposed .stk-title-text { color: color-mix(in srgb, var(--text) 75%, var(--muted)); }
 
 /* Empty states */

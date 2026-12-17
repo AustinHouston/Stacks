@@ -76,25 +76,37 @@ export function layoutTriage(snap: LibrarySnapshot | null, viewW: number, H: num
   const ch = P.SIZE.crate.h
   const lamp: Box = { x: table.x + table.w + 14, y: floorLine - P.SIZE.lamp.h + 4, ...P.SIZE.lamp }
   const x0 = lamp.x + lamp.w + 18
-  const twoHigh = groups.some((g) => g.specs.length > 4)
-  const crates: CrateBox[] = []
-  const rowLabels: Triage['rowLabels'] = []
-  let gx = x0
-  for (const g of groups) {
-    const n = g.specs.length
-    const stacked = n > 4
-    const perRow = stacked ? Math.ceil(n / 2) : n
-    g.specs.forEach((spec, i) => {
-      const upper = stacked && i >= perRow
-      const col = upper ? i - perRow : i
-      crates.push({ spec, x: gx + col * (cw + 4) + (upper ? 2 : 0), y: floorLine + 4 - ch - (upper ? ch + 1 : 0), w: cw, h: ch, top: !stacked || upper || col >= n - perRow })
-    })
-    const gw = perRow * (cw + 4) - 4
-    const lw = Math.min(gw, artWidth(g.row, 11, 650) + 12)
-    const top = floorLine + 4 - ch - (stacked ? ch + 1 : 0)
-    rowLabels.push({ box: { x: gx + Math.floor((gw - lw) / 2), y: top - 20, w: lw, h: 12 }, text: g.row })
-    gx += gw + 4 + ROW_GAP
+  // Lay the crates out with rows of more than `most` crates stacked two high. Four is the usual limit; if the
+  // crates would then run past the window, any row of more than two stacks, so the room fits without scrolling.
+  function place(most: number): { crates: CrateBox[]; rowLabels: Triage['rowLabels']; twoHigh: boolean; end: number } {
+    const crates: CrateBox[] = []
+    const rowLabels: Triage['rowLabels'] = []
+    let gx = x0
+    let twoHigh = false
+    for (const g of groups) {
+      const n = g.specs.length
+      const stacked = n > most
+      twoHigh ||= stacked
+      const perRow = stacked ? Math.ceil(n / 2) : n
+      g.specs.forEach((spec, i) => {
+        const upper = stacked && i >= perRow
+        const col = upper ? i - perRow : i
+        crates.push({ spec, x: gx + col * (cw + 4) + (upper ? 2 : 0), y: floorLine + 4 - ch - (upper ? ch + 1 : 0), w: cw, h: ch, top: !stacked || upper || col >= n - perRow })
+      })
+      const gw = perRow * (cw + 4) - 4
+      const lw = Math.min(gw, artWidth(g.row, 11, 650) + 12)
+      const top = floorLine + 4 - ch - (stacked ? ch + 1 : 0)
+      rowLabels.push({ box: { x: gx + Math.floor((gw - lw) / 2), y: top - 20, w: lw, h: 12 }, text: g.row })
+      gx += gw + 4 + ROW_GAP
+    }
+    return { crates, rowLabels, twoHigh, end: crates.length ? Math.max(...crates.map((c) => c.x + c.w)) : x0 }
   }
+  let laid = place(4)
+  if (laid.end + 16 > viewW) {
+    const tight = place(2)
+    if (tight.end < laid.end) laid = tight
+  }
+  const { crates, rowLabels, twoHigh } = laid
   const end = crates.length ? Math.max(...crates.map((c) => c.x + c.w)) : x0
   const W = Math.max(viewW, end + 16)
   const rowW = end - x0

@@ -15,6 +15,10 @@ const WIDTH_KEY = 'stacks.table.widths'
 const TITLE_MIN = 260
 /** Below this much room for titles, the less important columns step out of the way, in this order. */
 const TITLE_COMFORT = 300
+/** The title gives way to this before the table scrolls sideways. */
+const TITLE_FLOOR = 180
+/** Below this title width the row chips shorten ("Check details" becomes a "?" slip, as on the shelf). */
+const TITLE_ROOMY = 320
 const AUTO_HIDE: ColId[] = ['added', 'journal']
 
 type ColId = 'read' | 'star' | 'title' | 'authors' | 'year' | 'journal' | 'added' | 'pdf'
@@ -82,6 +86,7 @@ export const table: Mountable & { focus(): void } = {
     let sel = new Set<string>()
     let anchor: string | null = null
     let hiddenCols = new Set<ColId>() // auto-hidden while the table is narrow
+    let titleMin = TITLE_MIN // shrinks towards TITLE_FLOOR in a narrow table
 
     // ---------- DOM
     const scroller = h('div.stk-grid', { tabindex: 0, role: 'grid', 'aria-label': 'Papers', 'aria-multiselectable': 'true' })
@@ -96,14 +101,15 @@ export const table: Mountable & { focus(): void } = {
 
     function applyWidths(): void {
       const shown = COLS.filter((c) => !hiddenCols.has(c.id))
-      const tpl = shown.map((c) => (c.id === 'title' ? `minmax(${c.width}px, 1fr)` : `${widths[c.id] ?? c.width}px`)).join(' ')
-      const minw = shown.reduce((s, c) => s + (c.id === 'title' ? c.width : widths[c.id] ?? c.width), 0) + 16
+      const tpl = shown.map((c) => (c.id === 'title' ? `minmax(${titleMin}px, 1fr)` : `${widths[c.id] ?? c.width}px`)).join(' ')
+      const minw = shown.reduce((s, c) => s + (c.id === 'title' ? titleMin : widths[c.id] ?? c.width), 0) + 16
       scroller.style.setProperty('--cols', tpl)
       scroller.style.setProperty('--minw', `${minw}px`)
       scroller.dataset.hide = [...hiddenCols].join(' ')
     }
 
-    /** Hide Added, then Journal, while the titles would get less than TITLE_COMFORT px; bring them back when there's room. */
+    /** Hide Added, then Journal, while the titles would get less than TITLE_COMFORT px; bring them back when there's room.
+     *  If that isn't enough, the title's minimum gives way down to TITLE_FLOOR before the table scrolls sideways. */
     function fit(): void {
       const avail = scroller.clientWidth - 16
       if (avail <= 0) return
@@ -113,8 +119,12 @@ export const table: Mountable & { focus(): void } = {
         if (avail - fixed() >= TITLE_COMFORT) break
         hide.add(id)
       }
-      if (hide.size === hiddenCols.size && [...hide].every((id) => hiddenCols.has(id))) return
+      const room = avail - fixed()
+      const min = Math.max(TITLE_FLOOR, Math.min(TITLE_MIN, room))
+      scroller.toggleAttribute('data-narrow', room < TITLE_ROOMY)
+      if (min === titleMin && hide.size === hiddenCols.size && [...hide].every((id) => hiddenCols.has(id))) return
       hiddenCols = hide
+      titleMin = min
       applyWidths()
     }
 
@@ -307,7 +317,14 @@ export const table: Mountable & { focus(): void } = {
       title.replaceChildren(h('span.stk-title-text', null, it.title || it.key))
       if (it.retracted) title.append(h('span.stk-mark.retracted', null, 'Retracted'))
       if (it.unverified)
-        title.append(h('span.stk-mark.unverified', { title: 'These details were guessed from the PDF (its file name and document info), not confirmed online. Check them in the details panel.' }, 'Check details'))
+        title.append(
+          h(
+            'span.stk-mark.unverified',
+            { title: 'These details were guessed from the PDF (its file name and document info), not confirmed online. Check them in the details panel.' },
+            h('span.stk-mark-long', null, 'Check details'),
+            h('span.stk-mark-short', { 'aria-hidden': 'true' }, '?')
+          )
+        )
       if (it.proposedBy) title.append(h('span.stk-mark', null, `proposed by ${it.proposedBy}`))
       title.title = it.title
 
