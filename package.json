@@ -3,7 +3,7 @@
   "productName": "Stacks",
   "version": "0.1.0",
   "private": true,
-  "description": "A citation manager and PDF library that lives in plain folders, goes with OpenTex, and works with AI agents.",
+  "description": "A citation manager that keeps your library in a plain folder",
   "main": "./out/main/index.js",
   "author": "Austin Houston",
   "scripts": {
@@ -14,15 +14,98 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
     "e2e": "node scripts/e2e.mjs",
-    "icon": "node scripts/make-icon.mjs"
+    "icon": "node scripts/make-icon.mjs",
+    "dist:mac": "electron-vite build && electron-builder --mac",
+    "dist:win": "electron-vite build && electron-builder --win",
+    "dist:linux": "electron-vite build && electron-builder --linux",
+    "dist:dir": "electron-vite build && electron-builder --dir"
   },
   "devDependencies": {
     "@types/node": "^22.20.5",
     "electron": "^45.3.0",
+    "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
     "pdfjs-dist": "^6.5.438",
     "typescript": "^5.9.3",
     "vite": "^7.3.8",
     "vitest": "^5.1.2"
+  },
+  "build": {
+    "appId": "org.stacks.app",
+    "productName": "Stacks",
+    "files": [
+      "out/**/*",
+      "package.json"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "mac": {
+      "category": "public.app-category.productivity",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "Stacks-mac-${arch}.${ext}"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "Stacks-windows-portable.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "allowElevation": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "artifactName": "Stacks-windows-setup.exe"
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "category": "Office",
+      "syncDesktopName": true,
+      "synopsis": "A citation manager that keeps your library in a plain folder",
+      "artifactName": "Stacks-linux.${ext}"
+    },
+    "dmg": {
+      "title": "Stacks",
+      "artifactName": "Stacks-mac-${arch}.${ext}"
+    },
+    "afterSign": "scripts/adhoc-sign.cjs",
+    "toolsets": {
+      "appimage": "1.0.3"
+    }
   }
 }
